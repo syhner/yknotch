@@ -1,0 +1,105 @@
+# yknotch
+
+Never miss a YubiKey touch prompt again. A native macOS notch HUD that expands the instant your key needs a touch.
+
+- **Notch-native:** Expands horizontally out of the MacBook notch with a pulsing Touch ID icon and 3 waving dots (falls back to a floating pill on non-notched / external displays).
+- **Instant feedback:** Morphs into a green checkmark on touch, or a red `×` on timeout, with subtle custom sound effects.
+- **Zero permissions:** Streams macOS's built-in `usbsmartcardreaderd` logs and plays audio via `AudioToolbox` — no Accessibility, Input Monitoring, Microphone, or Notification Center permissions required.
+- **Tiny:** Single Objective-C file (`Cocoa` + `QuartzCore` + `AudioToolbox`), zero external dependencies.
+
+## Scope
+
+Requires **macOS 12 (Monterey) or later**. Works with any CCID smartcard touch — **GPG / OpenPGP** (including `gpg-agent` SSH) and **PIV**. Does not cover FIDO2 / WebAuthn browser passkeys or OpenSSH `*-sk` keys (which use USB HID rather than `usbsmartcardreaderd`).
+
+## Install
+
+### Homebrew
+
+```sh
+brew tap syhner/yknotch https://github.com/syhner/yknotch
+brew install yknotch
+brew services start yknotch
+```
+
+### Nix
+
+Add `inputs.yknotch.url = "github:syhner/yknotch";` to your `flake.nix`, then:
+
+```nix
+imports = [
+  inputs.yknotch.homeManagerModules.default
+  # inputs.yknotch.darwinModules.default # for nix-darwin
+];
+
+services.yknotch = {
+  enable = true;
+  # silent = true;
+};
+```
+
+You can also preview it without installing:
+
+```sh
+nix run github:syhner/yknotch -- --test
+nix run github:syhner/yknotch -- --test-timeout
+```
+
+### From source
+
+Requires Xcode Command Line Tools (`xcode-select --install`):
+
+```sh
+make && sudo make install
+```
+
+<details>
+<summary>Run at login via launchd</summary>
+
+Save to `~/Library/LaunchAgents/com.yknotch.agent.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.yknotch.agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/yknotch</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+</dict>
+</plist>
+```
+
+Then load it:
+
+```sh
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.yknotch.agent.plist
+```
+
+</details>
+
+## CLI options
+
+```text
+Usage: yknotch [options]
+
+Options:
+  --silent                 Disable sound effects
+  --test [seconds]         Preview waiting + confirm animation (default 3s)
+  --test-timeout [seconds] Preview waiting + timeout animation (default 3s)
+  -v, --version            Print version and exit
+  -h, --help               Print this help and exit
+```
+
+## How it works
+
+While a YubiKey waits for a CCID touch, macOS's `usbsmartcardreaderd` logs `"Time extension received"` every ~300–1000ms. `yknotch` streams those events and immediately distinguishes:
+
+- `received ...` with `dwLength > 2` → touched (confirm animation + sound)
+- `received ...` with `dwLength: 2` (2-byte APDU error status) or receive timeout → timed out (`×` animation + sound)
