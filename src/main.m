@@ -11,7 +11,7 @@
 #import <unistd.h>
 
 #ifndef YKNOTCH_VERSION
-#define YKNOTCH_VERSION "0.3.0"
+#define YKNOTCH_VERSION "0.3.1"
 #endif
 
 @interface AppDelegate : NSObject <NSApplicationDelegate>
