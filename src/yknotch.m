@@ -5,7 +5,7 @@
 #import <signal.h>
 
 #ifndef YKNOTCH_VERSION
-#define YKNOTCH_VERSION "0.1.0"
+#define YKNOTCH_VERSION "0.1.1"
 #endif
 
 static const NSTimeInterval kFallbackHideDelay = 2.2;
@@ -128,6 +128,7 @@ static CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
 @property(strong, nonatomic) NSView *rootView;
 
 // Notch-mode layers & views
+@property(strong, nonatomic) NSView *notchContainer;
 @property(strong, nonatomic) CAShapeLayer *notchShape;
 @property(strong, nonatomic) NSImageView *leftIcon;
 @property(strong, nonatomic) NSView *dotsContainer;
@@ -228,18 +229,22 @@ static CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
   self.panel.contentView = self.rootView;
 
   // Notch mode elements
+  self.notchContainer = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 38)];
+  self.notchContainer.wantsLayer = YES;
+  self.notchContainer.layer.backgroundColor = [NSColor blackColor].CGColor;
   self.notchShape = [CAShapeLayer layer];
   self.notchShape.fillColor = [NSColor blackColor].CGColor;
-  [self.rootView.layer addSublayer:self.notchShape];
+  self.notchContainer.layer.mask = self.notchShape;
+  [self.rootView addSubview:self.notchContainer];
 
   self.leftIcon = [NSImageView imageViewWithImage:[self touchSymbolWithSize:15]];
   self.leftIcon.contentTintColor = [self accentColor];
   self.leftIcon.wantsLayer = YES;
-  [self.rootView addSubview:self.leftIcon];
+  [self.notchContainer addSubview:self.leftIcon];
 
   self.dotsContainer = [[NSView alloc] initWithFrame:NSZeroRect];
   self.dotsContainer.wantsLayer = YES;
-  [self.rootView addSubview:self.dotsContainer];
+  [self.notchContainer addSubview:self.dotsContainer];
 
   self.dotLayers = [NSMutableArray arrayWithCapacity:kDotCount];
   for (NSInteger i = 0; i < kDotCount; i++) {
@@ -256,7 +261,7 @@ static CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
   self.checkIcon.contentTintColor = [self accentColor];
   self.checkIcon.wantsLayer = YES;
   self.checkIcon.alphaValue = 0.0;
-  [self.rootView addSubview:self.checkIcon];
+  [self.notchContainer addSubview:self.checkIcon];
 
   // Non-notch fallback pill elements
   self.pillView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 196, 36)];
@@ -430,11 +435,10 @@ static CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
     self.panel.hasShadow = NO;
     [self.panel setFrame:NSMakeRect(x, y, totalWidth, notchHeight) display:NO];
     self.rootView.frame = NSMakeRect(0, 0, totalWidth, notchHeight);
+    self.notchContainer.frame = NSMakeRect(0, 0, totalWidth, notchHeight);
+    self.notchShape.frame = CGRectMake(0, 0, totalWidth, notchHeight);
 
-    self.notchShape.hidden = NO;
-    self.leftIcon.hidden = NO;
-    self.dotsContainer.hidden = NO;
-    self.checkIcon.hidden = NO;
+    self.notchContainer.hidden = NO;
     self.pillView.hidden = YES;
 
     // Position left icon centered in the left wing
@@ -472,10 +476,7 @@ static CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
     self.rootView.frame = NSMakeRect(0, 0, width, height);
     self.pillView.frame = NSMakeRect(0, 0, width, height);
 
-    self.notchShape.hidden = YES;
-    self.leftIcon.hidden = YES;
-    self.dotsContainer.hidden = YES;
-    self.checkIcon.hidden = YES;
+    self.notchContainer.hidden = YES;
     self.pillView.hidden = NO;
 
     [self.pillStack layoutSubtreeIfNeeded];

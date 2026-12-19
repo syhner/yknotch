@@ -26,7 +26,7 @@
         pkgs:
         pkgs.stdenv.mkDerivation (finalAttrs: {
           pname = "yknotch";
-          version = "0.1.0";
+          version = "0.1.1";
           src = self;
 
           makeFlags = [
