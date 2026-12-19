@@ -1,11 +1,11 @@
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 DATADIR ?= $(PREFIX)/share/yknotch
-VERSION ?= 0.2.1
+VERSION ?= 0.3.0
 
 CC ?= clang
 CFLAGS ?= -fobjc-arc -O2 -Wall -Wextra
-FRAMEWORKS = -framework Cocoa -framework QuartzCore -framework AudioToolbox
+FRAMEWORKS = -framework Cocoa -framework QuartzCore -framework AudioToolbox -framework CryptoTokenKit
 
 .PHONY: all install uninstall test test-timeout clean
 
@@ -35,10 +35,10 @@ uninstall:
 	rm -rf $(DESTDIR)$(DATADIR)
 
 test: yknotch
-	./yknotch test 3
+	./yknotch preview confirm 3
 
 test-timeout: yknotch
-	./yknotch test --timeout 3
+	./yknotch preview timeout 3
 
 clean:
 	rm -f yknotch

@@ -1,5 +1,6 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <Cocoa/Cocoa.h>
+#import <CryptoTokenKit/CryptoTokenKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <errno.h>
 #import <fcntl.h>
@@ -12,7 +13,7 @@
 #import <unistd.h>
 
 #ifndef YKNOTCH_VERSION
-#define YKNOTCH_VERSION "0.2.1"
+#define YKNOTCH_VERSION "0.3.0"
 #endif
 
 static const NSTimeInterval kFallbackHideDelay = 2.2;
@@ -1001,19 +1002,31 @@ static int AcquireDaemonLock(pid_t *existingPid) {
   return fd;
 }
 
-static int CheckDaemonStatus(void) {
+static BOOL IsDaemonRunning(pid_t *pidOut) {
   char path[PATH_MAX];
   GetLockPath(path, sizeof(path));
 
   int fd = open(path, O_RDONLY | O_CLOEXEC);
   if (fd < 0) {
-    printf("yknotch: not running\n");
-    return 1;
+    return NO;
   }
 
   if (flock(fd, LOCK_SH | LOCK_NB) != 0 && errno == EWOULDBLOCK) {
-    pid_t pid = ReadLockPid(fd);
+    if (pidOut) {
+      *pidOut = ReadLockPid(fd);
+    }
     close(fd);
+    return YES;
+  }
+
+  flock(fd, LOCK_UN);
+  close(fd);
+  return NO;
+}
+
+static int CheckDaemonStatus(void) {
+  pid_t pid = 0;
+  if (IsDaemonRunning(&pid)) {
     if (pid > 0) {
       printf("yknotch: running (pid %ld)\n", (long)pid);
     } else {
@@ -1021,9 +1034,6 @@ static int CheckDaemonStatus(void) {
     }
     return 0;
   }
-
-  flock(fd, LOCK_UN);
-  close(fd);
   printf("yknotch: not running\n");
   return 1;
 }
@@ -1051,17 +1061,18 @@ static const OptionSpec kRunOptions[] = {
     {NULL, "--silent", "Disable sound effects"},
 };
 
-static const OptionSpec kTestOptions[] = {
-    {NULL, "--timeout", "Preview timeout animation instead of confirm"},
+static const OptionSpec kPreviewOptions[] = {
     {NULL, "--silent", "Disable sound effects"},
 };
 
 static const CommandSpec kCommands[] = {
     {"run", NULL, "Listen for YubiKey touch prompts", kRunOptions,
      sizeof(kRunOptions) / sizeof(kRunOptions[0])},
-    {"test", "[seconds]", "Preview the notch HUD animation (default 3s)",
-     kTestOptions, sizeof(kTestOptions) / sizeof(kTestOptions[0])},
+    {"preview", "[confirm|timeout]",
+     "Preview the notch HUD animation (default confirm, 3s)", kPreviewOptions,
+     sizeof(kPreviewOptions) / sizeof(kPreviewOptions[0])},
     {"status", NULL, "Check if yknotch is running", NULL, 0},
+    {"doctor", NULL, "Check daemon, smartcard, and log stream health", NULL, 0},
     {"completion", "<bash|zsh|fish>", "Generate shell completion script", NULL,
      0},
     {"version", NULL, "Print version and exit", NULL, 0},
@@ -1087,6 +1098,82 @@ static BOOL UseColor(FILE *stream) {
   return YES;
 }
 
+static int RunDoctor(void) {
+  BOOL color = UseColor(stdout);
+  const char *ok = color ? "\033[32m✓\033[0m" : "[ok]";
+  const char *warn = color ? "\033[33m!\033[0m" : "[warn]";
+  const char *fail = color ? "\033[31m✗\033[0m" : "[fail]";
+  BOOL failed = NO;
+
+  // 1. Daemon
+  pid_t pid = 0;
+  if (IsDaemonRunning(&pid)) {
+    if (pid > 0) {
+      printf("%s daemon: running (pid %ld)\n", ok, (long)pid);
+    } else {
+      printf("%s daemon: running\n", ok);
+    }
+  } else {
+    printf("%s daemon: not running (start with 'yknotch run' or your service manager)\n",
+           warn);
+  }
+
+  // 2. Smartcard (CCID)
+  TKSmartCardSlotManager *mgr = [TKSmartCardSlotManager defaultManager];
+  NSArray<NSString *> *slots = mgr.slotNames;
+  if (slots.count > 0) {
+    NSString *joined = [slots componentsJoinedByString:@", "];
+    printf("%s smartcard: %s\n", ok, joined.UTF8String);
+  } else {
+    printf("%s smartcard: no CCID reader detected (plug in your YubiKey)\n",
+           warn);
+  }
+
+  // 3. Log stream
+  NSTask *task = [[NSTask alloc] init];
+  task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/log"];
+  task.arguments = @[
+    @"stream",
+    @"--level",
+    @"debug",
+    @"--style",
+    @"ndjson",
+    @"--predicate",
+    @"process == \"usbsmartcardreaderd\""
+  ];
+  task.standardOutput = [NSFileHandle fileHandleWithNullDevice];
+  task.standardError = [NSFileHandle fileHandleWithNullDevice];
+  NSError *err = nil;
+  if (![task launchAndReturnError:&err]) {
+    printf("%s log stream: failed to launch /usr/bin/log (%s)\n", fail,
+           err.localizedDescription.UTF8String);
+    failed = YES;
+  } else {
+    usleep(150000);
+    if (task.isRunning) {
+      [task terminate];
+      [task waitUntilExit];
+      printf("%s log stream: accessible (/usr/bin/log)\n", ok);
+    } else {
+      printf("%s log stream: exited immediately (status %d)\n", fail,
+             task.terminationStatus);
+      failed = YES;
+    }
+  }
+
+  // 4. Sounds
+  BOOL hasPrompt = ResolveSoundPath(@"prompt.wav") != nil;
+  BOOL hasConfirm = ResolveSoundPath(@"confirm.wav") != nil;
+  BOOL hasTimeout = ResolveSoundPath(@"timeout.wav") != nil;
+  if (hasPrompt && hasConfirm && hasTimeout) {
+    printf("%s sounds: found\n", ok);
+  } else {
+    printf("%s sounds: missing audio files (HUD will run silently)\n", warn);
+  }
+
+  return failed ? 1 : 0;
+}
+
 static const CommandSpec *FindCommand(const char *name) {
   for (size_t i = 0; i < kCommandCount; i++) {
     if (strcmp(kCommands[i].name, name) == 0) {
@@ -1105,7 +1192,7 @@ static void PrintOptionLine(const OptionSpec *opt, BOOL color) {
   } else {
     snprintf(label, sizeof(label), "%s", opt->longFlag);
   }
-  printf("  %s%-27s%s %s\n", c, label, r, opt->description);
+  printf("  %s%-28s%s %s\n", c, label, r, opt->description);
 }
 
 static void PrintUsage(void) {
@@ -1118,7 +1205,7 @@ static void PrintUsage(void) {
   printf("%sUsage:%s %syknotch%s %s<command> [options]%s\n\n%sCommands:%s\n", b,
          r, c, r, d, r, b, r);
   for (size_t i = 0; i < kCommandCount; i++) {
-    printf("  %s%-10s%s %s%-16s%s %s\n", c, kCommands[i].name, r, d,
+    printf("  %s%-10s%s %s%-17s%s %s\n", c, kCommands[i].name, r, d,
            kCommands[i].args ? kCommands[i].args : "", r,
            kCommands[i].description);
   }
@@ -1142,6 +1229,9 @@ static void PrintCommandUsage(const CommandSpec *spec) {
   }
   if (spec->args) {
     printf(" %s%s%s", d, spec->args, r);
+  }
+  if (strcmp(spec->name, "preview") == 0) {
+    printf(" %s[seconds]%s", d, r);
   }
   printf("\n\n%s.\n", spec->description);
   if (spec->optionCount > 0) {
@@ -1192,7 +1282,7 @@ static void PrintZshCompletion(void) {
              "          ;;\n");
       continue;
     }
-    if (cmd->optionCount == 0 && strcmp(cmd->name, "test") != 0) {
+    if (cmd->optionCount == 0 && strcmp(cmd->name, "preview") != 0) {
       continue;
     }
     printf("        %s)\n"
@@ -1202,9 +1292,10 @@ static void PrintZshCompletion(void) {
       printf("            '%s[%s]' \\\n", cmd->options[j].longFlag,
              cmd->options[j].description);
     }
-    if (strcmp(cmd->name, "test") == 0) {
+    if (strcmp(cmd->name, "preview") == 0) {
       printf("            '(-h --help)'{-h,--help}'[Print this help and exit]' \\\n"
-             "            '1:seconds:'\n");
+             "            '1:outcome:(confirm timeout)' \\\n"
+             "            '2:seconds:'\n");
     } else {
       printf("            '(-h --help)'{-h,--help}'[Print this help and exit]'\n");
     }
@@ -1257,6 +1348,12 @@ static void PrintBashCompletion(void) {
              "      ;;\n");
       continue;
     }
+    if (strcmp(cmd->name, "preview") == 0) {
+      printf("    preview)\n"
+             "      COMPREPLY=( $(compgen -W \"confirm timeout --silent -h --help\" -- \"$cur\") )\n"
+             "      ;;\n");
+      continue;
+    }
     if (cmd->optionCount == 0) {
       continue;
     }
@@ -1295,7 +1392,9 @@ static void PrintFishCompletion(void) {
              cmd->name, cmd->options[j].longFlag + 2,
              cmd->options[j].description);
     }
-    if (strcmp(cmd->name, "completion") == 0) {
+    if (strcmp(cmd->name, "preview") == 0) {
+      printf("complete -c yknotch -n \"__fish_seen_subcommand_from preview\" -a \"confirm timeout\"\n");
+    } else if (strcmp(cmd->name, "completion") == 0) {
       printf("complete -c yknotch -n \"__fish_seen_subcommand_from completion\" -a \"bash zsh fish\"\n");
     } else if (strcmp(cmd->name, "help") == 0) {
       printf("complete -c yknotch -n \"__fish_seen_subcommand_from help\" -a \"");
@@ -1393,6 +1492,17 @@ int main(int argc, const char *argv[]) {
       }
       return CheckDaemonStatus();
     }
+    if (strcmp(cmd, "doctor") == 0) {
+      if (argc > 2) {
+        if (strcmp(argv[2], "-h") == 0 || strcmp(argv[2], "--help") == 0) {
+          PrintCommandUsage(FindCommand("doctor"));
+          return 0;
+        }
+        return UsageError("yknotch doctor",
+                          "yknotch doctor: unexpected argument: %s", argv[2]);
+      }
+      return RunDoctor();
+    }
 
     YubiKeyTouchHUD *delegate = [[YubiKeyTouchHUD alloc] init];
     int lockFd = -1;
@@ -1429,36 +1539,39 @@ int main(int argc, const char *argv[]) {
         fprintf(stderr,
                 "yknotch: listening for YubiKey touch prompts (Ctrl+C to stop)\n");
       }
-    } else if (strcmp(cmd, "test") == 0) {
+    } else if (strcmp(cmd, "preview") == 0) {
       delegate.testMode = YES;
       delegate.testDuration = 3.0;
+      BOOL hasOutcome = NO;
       BOOL hasDuration = NO;
 
       for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-          PrintCommandUsage(FindCommand("test"));
+          PrintCommandUsage(FindCommand("preview"));
           return 0;
-        } else if (strcmp(argv[i], "--timeout") == 0) {
-          delegate.testTimeout = YES;
         } else if (strcmp(argv[i], "--silent") == 0) {
           delegate.silent = YES;
         } else if (argv[i][0] == '-') {
-          return UsageError("yknotch test", "yknotch test: unknown option: %s",
-                            argv[i]);
+          return UsageError("yknotch preview",
+                            "yknotch preview: unknown option: %s", argv[i]);
+        } else if (!hasOutcome && (strcmp(argv[i], "confirm") == 0 ||
+                                   strcmp(argv[i], "timeout") == 0)) {
+          delegate.testTimeout = (strcmp(argv[i], "timeout") == 0);
+          hasOutcome = YES;
         } else if (!hasDuration) {
           char *end = NULL;
           double d = strtod(argv[i], &end);
           if (end == argv[i] || *end != '\0' || !isfinite(d) || d <= 0) {
             return UsageError(
-                "yknotch test",
-                "yknotch test: invalid duration: %s (expected positive number of seconds)",
+                "yknotch preview",
+                "yknotch preview: invalid argument: %s (expected confirm, timeout, or positive seconds)",
                 argv[i]);
           }
           delegate.testDuration = d;
           hasDuration = YES;
         } else {
-          return UsageError("yknotch test",
-                            "yknotch test: unexpected argument: %s", argv[i]);
+          return UsageError("yknotch preview",
+                            "yknotch preview: unexpected argument: %s", argv[i]);
         }
       }
     } else {

@@ -7,7 +7,7 @@ https://github.com/user-attachments/assets/264cf2c0-5301-4b24-8ce3-f060f3754a23
 - **Notch-native:** Expands horizontally out of the MacBook notch with a pulsing Touch ID icon and 3 waving dots (falls back to a floating pill on non-notched / external displays).
 - **Instant feedback:** Morphs into a green checkmark on touch, or a red `×` on timeout, with subtle custom sound effects.
 - **Zero permissions:** Streams macOS's built-in `usbsmartcardreaderd` logs and plays audio via `AudioToolbox` — no Accessibility, Input Monitoring, Microphone, or Notification Center permissions required.
-- **Tiny:** Single Objective-C file (`Cocoa` + `QuartzCore` + `AudioToolbox`), zero external dependencies.
+- **Tiny:** Single Objective-C file (`Cocoa` + `QuartzCore` + `AudioToolbox` + `CryptoTokenKit`), zero external dependencies.
 
 ## Scope
 
@@ -42,8 +42,8 @@ services.yknotch = {
 You can also preview it without installing:
 
 ```sh
-nix run github:syhner/yknotch -- test
-nix run github:syhner/yknotch -- test --timeout
+nix run github:syhner/yknotch -- preview
+nix run github:syhner/yknotch -- preview timeout
 ```
 
 ### From source
@@ -93,18 +93,19 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.yknotch.agent.plis
 Usage: yknotch <command> [options]
 
 Commands:
-  run                      Listen for YubiKey touch prompts
-  test [seconds]           Preview the notch HUD animation (default 3s)
-  status                   Check if yknotch is running
-  version                  Print version and exit
-  help                     Print this help and exit
+  run                           Listen for YubiKey touch prompts
+  preview    [confirm|timeout]  Preview the notch HUD animation (default confirm, 3s)
+  status                        Check if yknotch is running
+  doctor                        Check daemon, smartcard, and log stream health
+  completion <bash|zsh|fish>    Generate shell completion script
+  version                       Print version and exit
+  help       [command]          Print help and exit
 
-Run options:
-  --silent                 Disable sound effects
+Options:
+  -h, --help                    Print this help and exit
+  -V, --version                 Print version and exit
 
-Test options:
-  --timeout                Preview timeout animation instead of confirm
-  --silent                 Disable sound effects
+Run 'yknotch <command> --help' for command options.
 ```
 
 ## How it works
