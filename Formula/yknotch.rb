@@ -6,7 +6,7 @@ class Yknotch < Formula
   license "MIT"
   head "https://github.com/syhner/yknotch.git", branch: "main"
 
-  depends_on :macos
+  depends_on macos: :big_sur
 
   def install
     system "make", "PREFIX=#{prefix}", "VERSION=#{version}"

@@ -19,6 +19,7 @@ static const double kMaxPreviewSeconds = 86400.0;
 @interface AppDelegate : NSObject <NSApplicationDelegate>
 @property(strong, nonatomic) YubiKeyTouchHUD *hud;
 @property(strong, nonatomic) TouchMonitor *monitor;
+@property(strong, nonatomic) NSArray *signalSources;
 @property(assign, nonatomic) int lockFd;
 @property(assign, nonatomic) BOOL previewMode;
 @property(assign, nonatomic) BOOL previewTimeout;
@@ -87,6 +88,11 @@ static const double kMaxPreviewSeconds = 86400.0;
             error.localizedDescription.UTF8String);
     [self releaseLock];
     exit(1);
+  }
+
+  if (isatty(STDERR_FILENO)) {
+    fprintf(stderr,
+            "yknotch: listening for YubiKey touch prompts (Ctrl+C to stop)\n");
   }
 }
 
@@ -218,7 +224,8 @@ int main(int argc, const char *argv[]) {
       return RunDoctor(UseColor(stdout));
     }
 
-    AppDelegate *delegate = [[AppDelegate alloc] init];
+    NS_VALID_UNTIL_END_OF_SCOPE AppDelegate *delegate =
+        [[AppDelegate alloc] init];
 
     if (strcmp(cmd, "run") == 0) {
       if (HasHelpFlag(2, argc, argv)) {
@@ -249,12 +256,6 @@ int main(int argc, const char *argv[]) {
         return 1;
       }
       delegate.lockFd = lockFd;
-
-      if (isatty(STDERR_FILENO)) {
-        fprintf(
-            stderr,
-            "yknotch: listening for YubiKey touch prompts (Ctrl+C to stop)\n");
-      }
     } else if (strcmp(cmd, "preview") == 0) {
       if (HasHelpFlag(2, argc, argv)) {
         PrintCommandUsage(FindCommand("preview"));
@@ -320,9 +321,9 @@ int main(int argc, const char *argv[]) {
       [signalSources addObject:src];
     }
 
+    delegate.signalSources = signalSources;
     app.delegate = delegate;
     [app run];
-    (void)signalSources;
   }
   return 0;
 }

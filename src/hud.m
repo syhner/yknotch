@@ -330,7 +330,7 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
   [CATransaction setDisableActions:YES];
   [self.leftIcon.layer removeAllAnimations];
   self.leftIcon.contentTintColor = [self accentColor];
-  self.leftIcon.layer.opacity = 1.0;
+  self.leftIcon.alphaValue = 1.0;
   self.leftIcon.layer.transform = CATransform3DIdentity;
   self.leftIcon.layer.shadowOpacity = 0.0;
 
@@ -679,7 +679,7 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
     NSColor *tint = isTimeout ? [self timeoutColor] : [self accentColor];
     CALayer *leftLayer = self.leftIcon.layer;
     self.leftIcon.contentTintColor = tint;
-    leftLayer.opacity = isTimeout ? 0.85 : 1.0;
+    self.leftIcon.alphaValue = isTimeout ? 0.85 : 1.0;
     leftLayer.shadowColor = tint.CGColor;
     leftLayer.shadowOffset = CGSizeZero;
     leftLayer.shadowRadius = 5.0;

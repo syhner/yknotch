@@ -11,7 +11,7 @@ https://github.com/user-attachments/assets/264cf2c0-5301-4b24-8ce3-f060f3754a23
 
 ## Scope
 
-Requires **macOS 12 (Monterey) or later**. Works with any CCID smartcard touch — **GPG / OpenPGP** (including `gpg-agent` SSH) and **PIV**. Does not cover FIDO2 / WebAuthn browser passkeys or OpenSSH `*-sk` keys (which use USB HID rather than `usbsmartcardreaderd`).
+Requires **macOS 11 (Big Sur) or later**. Works with any CCID smartcard touch — **GPG / OpenPGP** (including `gpg-agent` SSH) and **PIV**. Does not cover FIDO2 / WebAuthn browser passkeys or OpenSSH `*-sk` keys (which use USB HID rather than `usbsmartcardreaderd`).
 
 ## Install
 
