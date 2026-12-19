@@ -80,6 +80,7 @@
           config = lib.mkIf cfg.enable (
             if target == "home-manager" then
               {
+                home.packages = [ cfg.package ];
                 launchd.agents.yknotch = {
                   enable = true;
                   config = agentConfig;
@@ -87,6 +88,7 @@
               }
             else
               {
+                environment.systemPackages = [ cfg.package ];
                 launchd.user.agents.yknotch.serviceConfig = agentConfig;
               }
           );
