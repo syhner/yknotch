@@ -311,6 +311,12 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
   self.pillStack.alignment = NSLayoutAttributeCenterY;
   self.pillStack.spacing = 8.0;
   [self.pillView addSubview:self.pillStack];
+  [NSLayoutConstraint activateConstraints:@[
+    [self.pillStack.centerXAnchor
+        constraintEqualToAnchor:self.pillView.centerXAnchor],
+    [self.pillStack.centerYAnchor
+        constraintEqualToAnchor:self.pillView.centerYAnchor],
+  ]];
 
   if (!self.silent) {
     self.promptSoundID = LoadSystemSound(kSoundPrompt);
@@ -500,14 +506,6 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
 
     self.notchContainer.hidden = YES;
     self.pillView.hidden = NO;
-
-    [self.pillStack layoutSubtreeIfNeeded];
-    NSSize stackSize = self.pillStack.fittingSize;
-    self.pillStack.frame = NSMakeRect(
-        round((width - stackSize.width) / 2.0),
-        round((height - stackSize.height) / 2.0),
-        stackSize.width,
-        stackSize.height);
   }
 }
 
@@ -845,6 +843,7 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
 
   NSUInteger token = ++self.animationToken;
   if (mode == HUDDismissQuiet) {
+    [self stopAnimations];
     [self collapseWithToken:token completion:completion];
     return;
   }

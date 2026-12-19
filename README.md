@@ -75,6 +75,8 @@ Save to `~/Library/LaunchAgents/com.yknotch.agent.plist`:
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <key>ProcessType</key>
+  <string>Interactive</string>
 </dict>
 </plist>
 ```

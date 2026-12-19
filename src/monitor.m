@@ -262,16 +262,25 @@ int RunDoctor(BOOL useColor) {
     uint32_t readersLen = 0;
     scRc = SCardListReaders(scCtx, NULL, NULL, &readersLen);
     if (scRc == SCARD_S_SUCCESS && readersLen > 1) {
-      char *readers = calloc(1, readersLen);
+      char *readers = calloc(1, (size_t)readersLen + 2);
       if (readers &&
           SCardListReaders(scCtx, NULL, readers, &readersLen) ==
               SCARD_S_SUCCESS) {
         NSMutableArray<NSString *> *names = [NSMutableArray array];
         for (const char *p = readers; *p != '\0'; p += strlen(p) + 1) {
-          [names addObject:[NSString stringWithUTF8String:p]];
+          NSString *name = [NSString stringWithUTF8String:p];
+          if (name) {
+            [names addObject:name];
+          }
         }
-        printf("%s smartcard: %s\n", ok,
-               [names componentsJoinedByString:@", "].UTF8String);
+        if (names.count > 0) {
+          printf("%s smartcard: %s\n", ok,
+                 [names componentsJoinedByString:@", "].UTF8String);
+        } else {
+          printf(
+              "%s smartcard: no CCID reader detected (plug in your YubiKey)\n",
+              warn);
+        }
       } else {
         printf(
             "%s smartcard: no CCID reader detected (plug in your YubiKey)\n",

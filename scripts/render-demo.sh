@@ -44,21 +44,17 @@ with wave.open(out_wav, "wb") as wf:
     wf.writeframes(struct.pack("<" + "h" * n, *[int(max(-0.98, min(0.98, s)) * 32767) for s in out]))
 EOF
 
-encode() {
-  ffmpeg -y -f rawvideo -pix_fmt bgra -s 1280x208 -r 60 -i "$tmpdir/demo.bgra" \
-    -i "$tmpdir/demo-audio.wav" \
-    -c:v libx264 -pix_fmt yuv420p -crf 18 -preset slow -movflags +faststart \
-    -c:a aac -b:a 192k "$out" 2>/dev/null
-}
+ffmpeg_args=(
+  -y -f rawvideo -pix_fmt bgra -s 1280x208 -r 60 -i "$tmpdir/demo.bgra"
+  -i "$tmpdir/demo-audio.wav"
+  -c:v libx264 -pix_fmt yuv420p -crf 18 -preset slow -movflags +faststart
+  -c:a aac -b:a 192k "$out"
+)
 
 if command -v ffmpeg >/dev/null 2>&1; then
-  encode
+  ffmpeg "${ffmpeg_args[@]}" 2>/dev/null
 elif command -v nix >/dev/null 2>&1; then
-  nix shell nixpkgs#ffmpeg -c ffmpeg -y \
-    -f rawvideo -pix_fmt bgra -s 1280x208 -r 60 -i "$tmpdir/demo.bgra" \
-    -i "$tmpdir/demo-audio.wav" \
-    -c:v libx264 -pix_fmt yuv420p -crf 18 -preset slow -movflags +faststart \
-    -c:a aac -b:a 192k "$out" 2>/dev/null
+  nix shell nixpkgs#ffmpeg -c ffmpeg "${ffmpeg_args[@]}" 2>/dev/null
 else
   echo "render-demo.sh: ffmpeg is required (install ffmpeg or nix)" >&2
   exit 1

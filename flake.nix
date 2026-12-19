@@ -26,7 +26,7 @@
         pkgs:
         pkgs.stdenv.mkDerivation (finalAttrs: {
           pname = "yknotch";
-          version = "0.3.1";
+          version = pkgs.lib.trim (builtins.readFile ./VERSION);
           src = self;
 
           makeFlags = [
@@ -61,6 +61,7 @@
             ++ lib.optional cfg.silent "--silent";
             KeepAlive = true;
             RunAtLoad = true;
+            ProcessType = "Interactive";
           };
         in
         {

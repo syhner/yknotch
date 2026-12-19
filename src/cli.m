@@ -155,6 +155,8 @@ void PrintZshCompletion(void) {
 
   printf("#compdef yknotch\n\n"
          "_yknotch() {\n"
+         "  local context state state_descr line\n"
+         "  typeset -A opt_args\n"
          "  local -a commands\n"
          "  commands=(\n");
   for (size_t i = 0; i < kCommandCount; i++) {
@@ -225,7 +227,11 @@ void PrintZshCompletion(void) {
          "      ;;\n"
          "  esac\n"
          "}\n\n"
-         "_yknotch \"$@\"\n");
+         "if [[ \"$funcstack[1]\" == \"_yknotch\" ]]; then\n"
+         "  _yknotch \"$@\"\n"
+         "else\n"
+         "  compdef _yknotch yknotch\n"
+         "fi\n");
 }
 
 void PrintBashCompletion(void) {

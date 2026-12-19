@@ -1,10 +1,11 @@
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 DATADIR ?= $(PREFIX)/share/yknotch
-VERSION ?= 0.3.1
+VERSION ?= $(shell cat VERSION)
 
 CC ?= clang
-CFLAGS ?= -fobjc-arc -O2 -Wall -Wextra
+OBJCFLAGS = -fobjc-arc
+CFLAGS ?= -O2 -Wall -Wextra
 FRAMEWORKS = -framework Cocoa -framework QuartzCore -framework AudioToolbox -framework PCSC
 SRCS = src/hud.m src/monitor.m src/cli.m src/main.m
 HDRS = src/hud.h src/monitor.h src/cli.h
@@ -13,8 +14,8 @@ HDRS = src/hud.h src/monitor.h src/cli.h
 
 all: yknotch
 
-yknotch: $(SRCS) $(HDRS)
-	$(CC) $(CFLAGS) -DYKNOTCH_VERSION=\"$(VERSION)\" -DYKNOTCH_SOUNDS_DIR=\"$(DATADIR)\" $(FRAMEWORKS) $(SRCS) -o yknotch
+yknotch: $(SRCS) $(HDRS) VERSION
+	$(CC) $(OBJCFLAGS) $(CFLAGS) -DYKNOTCH_VERSION=\"$(VERSION)\" -DYKNOTCH_SOUNDS_DIR=\"$(DATADIR)\" $(FRAMEWORKS) $(SRCS) -o yknotch
 
 install: yknotch
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(DATADIR) \

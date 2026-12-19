@@ -11,7 +11,7 @@
 #import <unistd.h>
 
 #ifndef YKNOTCH_VERSION
-#define YKNOTCH_VERSION "0.3.1"
+#define YKNOTCH_VERSION "dev"
 #endif
 
 @interface AppDelegate : NSObject <NSApplicationDelegate>
@@ -32,6 +32,13 @@
     _lockFd = -1;
   }
   return self;
+}
+
+- (void)releaseLock {
+  if (self.lockFd >= 0) {
+    close(self.lockFd);
+    self.lockFd = -1;
+  }
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
@@ -64,18 +71,18 @@
   self.monitor.onTimeout = ^{
     [hud dismissWithMode:HUDDismissTimeout completion:nil];
   };
+  __weak AppDelegate *weakSelf = self;
   self.monitor.onExit = ^{
-    [NSApp terminate:nil];
+    fprintf(stderr, "yknotch: log stream exited unexpectedly\n");
+    [weakSelf releaseLock];
+    exit(1);
   };
 
   NSError *error = nil;
   if (![self.monitor startWithError:&error]) {
     fprintf(stderr, "yknotch: failed to launch log stream: %s\n",
             error.localizedDescription.UTF8String);
-    if (self.lockFd >= 0) {
-      close(self.lockFd);
-      self.lockFd = -1;
-    }
+    [self releaseLock];
     exit(1);
   }
 }
@@ -83,10 +90,7 @@
 - (void)applicationWillTerminate:(NSNotification *)notification {
   (void)notification;
   [self.monitor stop];
-  if (self.lockFd >= 0) {
-    close(self.lockFd);
-    self.lockFd = -1;
-  }
+  [self releaseLock];
 }
 
 @end
@@ -95,14 +99,23 @@ static BOOL IsHelpFlag(const char *arg) {
   return strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0;
 }
 
+static BOOL HasHelpFlag(int start, int argc, const char *argv[]) {
+  for (int i = start; i < argc; i++) {
+    if (IsHelpFlag(argv[i])) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
 // Returns -1 if no extra args (proceed), 0 if --help was printed, or 2 on error.
 static int CheckNoArgsCommand(const char *cmd, int argc, const char *argv[]) {
-  if (argc <= 2) {
-    return -1;
-  }
-  if (IsHelpFlag(argv[2])) {
+  if (HasHelpFlag(2, argc, argv)) {
     PrintCommandUsage(FindCommand(cmd));
     return 0;
+  }
+  if (argc <= 2) {
+    return -1;
   }
   char helpCmd[64];
   snprintf(helpCmd, sizeof(helpCmd), "yknotch %s", cmd);
@@ -128,7 +141,7 @@ int main(int argc, const char *argv[]) {
         PrintUsage();
         return 0;
       }
-      if (IsHelpFlag(argv[2])) {
+      if (HasHelpFlag(2, argc, argv)) {
         PrintCommandUsage(FindCommand("help"));
         return 0;
       }
@@ -156,14 +169,14 @@ int main(int argc, const char *argv[]) {
       return 0;
     }
     if (strcmp(cmd, "completion") == 0) {
+      if (HasHelpFlag(2, argc, argv)) {
+        PrintCommandUsage(FindCommand("completion"));
+        return 0;
+      }
       if (argc < 3) {
         return UsageError(
             "yknotch completion",
             "yknotch completion: missing shell (expected bash, zsh, or fish)");
-      }
-      if (IsHelpFlag(argv[2])) {
-        PrintCommandUsage(FindCommand("completion"));
-        return 0;
       }
       if (argc > 3) {
         return UsageError("yknotch completion",
