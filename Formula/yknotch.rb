@@ -1,8 +1,8 @@
 class Yknotch < Formula
   desc "Native macOS notch HUD for YubiKey touch prompts"
   homepage "https://github.com/syhner/yknotch"
-  url "https://github.com/syhner/yknotch/archive/refs/tags/v0.2.1.tar.gz"
-  sha256 "b611da95cd8318d5a5d8c9a9793eb77129f97a4e172f32058d5777e67d58c604"
+  url "https://github.com/syhner/yknotch/archive/refs/tags/v0.3.0.tar.gz"
+  sha256 "7f71202a1ea2be69e76ef54871687f0ac6839b95e5e95eed75d88ec5a5c813e8"
   license "MIT"
   head "https://github.com/syhner/yknotch.git", branch: "main"
 
