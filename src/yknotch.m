@@ -12,7 +12,7 @@
 #import <unistd.h>
 
 #ifndef YKNOTCH_VERSION
-#define YKNOTCH_VERSION "0.2.0"
+#define YKNOTCH_VERSION "0.2.1"
 #endif
 
 static const NSTimeInterval kFallbackHideDelay = 2.2;
@@ -1037,7 +1037,6 @@ typedef struct {
 typedef struct {
   const char *name;
   const char *args;
-  const char *usage;
   const char *description;
   const OptionSpec *options;
   size_t optionCount;
@@ -1058,22 +1057,35 @@ static const OptionSpec kTestOptions[] = {
 };
 
 static const CommandSpec kCommands[] = {
-    {"run", NULL, "yknotch run [options]", "Listen for YubiKey touch prompts",
-     kRunOptions, sizeof(kRunOptions) / sizeof(kRunOptions[0])},
-    {"test", "[seconds]", "yknotch test [options] [seconds]",
-     "Preview the notch HUD animation (default 3s)", kTestOptions,
-     sizeof(kTestOptions) / sizeof(kTestOptions[0])},
-    {"status", NULL, "yknotch status", "Check if yknotch is running", NULL, 0},
-    {"completion", "<bash|zsh|fish>", "yknotch completion <bash|zsh|fish>",
-     "Generate shell completion script", NULL, 0},
-    {"version", NULL, "yknotch version", "Print version and exit", NULL, 0},
-    {"help", "[command]", "yknotch help [command]", "Print help and exit", NULL,
+    {"run", NULL, "Listen for YubiKey touch prompts", kRunOptions,
+     sizeof(kRunOptions) / sizeof(kRunOptions[0])},
+    {"test", "[seconds]", "Preview the notch HUD animation (default 3s)",
+     kTestOptions, sizeof(kTestOptions) / sizeof(kTestOptions[0])},
+    {"status", NULL, "Check if yknotch is running", NULL, 0},
+    {"completion", "<bash|zsh|fish>", "Generate shell completion script", NULL,
      0},
+    {"version", NULL, "Print version and exit", NULL, 0},
+    {"help", "[command]", "Print help and exit", NULL, 0},
 };
 
 static const size_t kCommandCount = sizeof(kCommands) / sizeof(kCommands[0]);
 static const size_t kGlobalOptionCount =
     sizeof(kGlobalOptions) / sizeof(kGlobalOptions[0]);
+
+static BOOL UseColor(FILE *stream) {
+  if (!isatty(fileno(stream))) {
+    return NO;
+  }
+  const char *noColor = getenv("NO_COLOR");
+  if (noColor && noColor[0] != '\0') {
+    return NO;
+  }
+  const char *term = getenv("TERM");
+  if (term && strcmp(term, "dumb") == 0) {
+    return NO;
+  }
+  return YES;
+}
 
 static const CommandSpec *FindCommand(const char *name) {
   for (size_t i = 0; i < kCommandCount; i++) {
@@ -1084,43 +1096,60 @@ static const CommandSpec *FindCommand(const char *name) {
   return NULL;
 }
 
-static void PrintOptionLine(const OptionSpec *opt) {
+static void PrintOptionLine(const OptionSpec *opt, BOOL color) {
+  const char *c = color ? "\033[36m" : "";
+  const char *r = color ? "\033[0m" : "";
   char label[48];
   if (opt->shortFlag) {
     snprintf(label, sizeof(label), "%s, %s", opt->shortFlag, opt->longFlag);
   } else {
     snprintf(label, sizeof(label), "%s", opt->longFlag);
   }
-  printf("  %-26s %s\n", label, opt->description);
+  printf("  %s%-27s%s %s\n", c, label, r, opt->description);
 }
 
 static void PrintUsage(void) {
-  printf("Usage: yknotch <command> [options]\n\nCommands:\n");
+  BOOL color = UseColor(stdout);
+  const char *b = color ? "\033[1m" : "";
+  const char *d = color ? "\033[2m" : "";
+  const char *c = color ? "\033[36m" : "";
+  const char *r = color ? "\033[0m" : "";
+
+  printf("%sUsage:%s %syknotch%s %s<command> [options]%s\n\n%sCommands:%s\n", b,
+         r, c, r, d, r, b, r);
   for (size_t i = 0; i < kCommandCount; i++) {
-    char label[48];
-    if (kCommands[i].args) {
-      snprintf(label, sizeof(label), "%s %s", kCommands[i].name,
-               kCommands[i].args);
-    } else {
-      snprintf(label, sizeof(label), "%s", kCommands[i].name);
-    }
-    printf("  %-26s %s\n", label, kCommands[i].description);
+    printf("  %s%-10s%s %s%-16s%s %s\n", c, kCommands[i].name, r, d,
+           kCommands[i].args ? kCommands[i].args : "", r,
+           kCommands[i].description);
   }
-  printf("\nOptions:\n");
+  printf("\n%sOptions:%s\n", b, r);
   for (size_t i = 0; i < kGlobalOptionCount; i++) {
-    PrintOptionLine(&kGlobalOptions[i]);
+    PrintOptionLine(&kGlobalOptions[i], color);
   }
-  printf("\nRun 'yknotch <command> --help' for command options.\n");
+  printf("\n%sRun 'yknotch <command> --help' for command options.%s\n", d, r);
 }
 
 static void PrintCommandUsage(const CommandSpec *spec) {
-  printf("Usage: %s\n\n%s.\n", spec->usage, spec->description);
+  BOOL color = UseColor(stdout);
+  const char *b = color ? "\033[1m" : "";
+  const char *d = color ? "\033[2m" : "";
+  const char *c = color ? "\033[36m" : "";
+  const char *r = color ? "\033[0m" : "";
+
+  printf("%sUsage:%s %syknotch %s%s", b, r, c, spec->name, r);
   if (spec->optionCount > 0) {
-    printf("\nOptions:\n");
+    printf(" %s[options]%s", d, r);
+  }
+  if (spec->args) {
+    printf(" %s%s%s", d, spec->args, r);
+  }
+  printf("\n\n%s.\n", spec->description);
+  if (spec->optionCount > 0) {
+    printf("\n%sOptions:%s\n", b, r);
     for (size_t i = 0; i < spec->optionCount; i++) {
-      PrintOptionLine(&spec->options[i]);
+      PrintOptionLine(&spec->options[i], color);
     }
-    PrintOptionLine(&kGlobalOptions[0]);
+    PrintOptionLine(&kGlobalOptions[0], color);
   }
 }
 

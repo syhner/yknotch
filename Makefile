@@ -1,7 +1,7 @@
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 DATADIR ?= $(PREFIX)/share/yknotch
-VERSION ?= 0.2.0
+VERSION ?= 0.2.1
 
 CC ?= clang
 CFLAGS ?= -fobjc-arc -O2 -Wall -Wextra
