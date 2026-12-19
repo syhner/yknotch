@@ -95,17 +95,17 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.yknotch.agent.plis
 Usage: yknotch <command> [options]
 
 Commands:
-  run                           Listen for YubiKey touch prompts
-  preview    [confirm|timeout]  Preview the notch HUD animation (default confirm, 3s)
-  status                        Check if yknotch is running
-  doctor                        Check daemon, smartcard, and log stream health
-  completion <bash|zsh|fish>    Generate shell completion script
-  version                       Print version and exit
-  help       [command]          Print help and exit
+  run                          Listen for YubiKey touch prompts
+  preview    [confirm|timeout] Preview the notch HUD animation (default confirm, 3s)
+  status                       Check if yknotch is running
+  doctor                       Check daemon, smartcard, and log stream health
+  completion <bash|zsh|fish>   Generate shell completion script
+  version                      Print version and exit
+  help       [command]         Print help and exit
 
 Options:
-  -h, --help                    Print this help and exit
-  -V, --version                 Print version and exit
+  -h, --help                   Print this help and exit
+  -V, --version                Print version and exit
 
 Run 'yknotch <command> --help' for command options.
 ```

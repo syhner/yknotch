@@ -296,7 +296,18 @@ void PrintBashCompletion(void) {
 void PrintFishCompletion(void) {
   const OptionSpec *helpOpt = &kGlobalOptions[0];
 
-  printf("complete -c yknotch -f\n");
+  printf("function __yknotch_cmd\n"
+         "  set -l cmd (commandline -opc)\n"
+         "  set -e cmd[1]\n"
+         "  set -l pos\n"
+         "  for arg in $cmd\n"
+         "    string match -q -- '-*' $arg; or set -a pos $arg\n"
+         "  end\n"
+         "  test (count $pos) -ge 1; and test \"$pos[1]\" = \"$argv[1]\"\n"
+         "  and begin; test (count $argv) -lt 2; or test (count $pos) -eq "
+         "$argv[2]; end\n"
+         "end\n\n"
+         "complete -c yknotch -f\n");
   for (size_t i = 0; i < kGlobalOptionCount; i++) {
     const OptionSpec *opt = &kGlobalOptions[i];
     printf(
@@ -319,22 +330,21 @@ void PrintFishCompletion(void) {
     const CommandSpec *cmd = &kCommands[i];
     for (size_t j = 0; j < cmd->optionCount; j++) {
       const OptionSpec *opt = &cmd->options[j];
-      printf(
-          "complete -c yknotch -n \"__fish_seen_subcommand_from %s\" -l %s -d "
-          "\"%s\"\n",
-          cmd->name, opt->longFlag + 2, opt->description);
+      printf("complete -c yknotch -n \"__yknotch_cmd %s\" ", cmd->name);
+      if (opt->shortFlag) {
+        printf("-s %c ", opt->shortFlag[1]);
+      }
+      printf("-l %s -d \"%s\"\n", opt->longFlag + 2, opt->description);
     }
     for (size_t j = 0; j < cmd->argCount; j++) {
       const ArgSpec *arg = &cmd->args[j];
       if (arg->kind == ArgKindValues && arg->values) {
-        printf(
-            "complete -c yknotch -n \"__fish_seen_subcommand_from %s\" -a "
-            "\"%s\"\n",
-            cmd->name, arg->values);
+        printf("complete -c yknotch -n \"__yknotch_cmd %s; and not "
+               "__fish_seen_subcommand_from %s\" -a \"%s\"\n",
+               cmd->name, arg->values, arg->values);
       } else if (arg->kind == ArgKindCommands) {
-        printf(
-            "complete -c yknotch -n \"__fish_seen_subcommand_from %s\" -a \"",
-            cmd->name);
+        printf("complete -c yknotch -n \"__yknotch_cmd %s %zu\" -a \"",
+               cmd->name, j + 1);
         PrintCommandNames(NO);
         printf("\"\n");
       }

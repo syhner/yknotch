@@ -14,6 +14,8 @@
 #define YKNOTCH_VERSION "dev"
 #endif
 
+static const double kMaxPreviewSeconds = 86400.0;
+
 @interface AppDelegate : NSObject <NSApplicationDelegate>
 @property(strong, nonatomic) YubiKeyTouchHUD *hud;
 @property(strong, nonatomic) TouchMonitor *monitor;
@@ -74,6 +76,7 @@
   __weak AppDelegate *weakSelf = self;
   self.monitor.onExit = ^{
     fprintf(stderr, "yknotch: log stream exited unexpectedly\n");
+    [weakSelf.monitor stop];
     [weakSelf releaseLock];
     exit(1);
   };
@@ -218,11 +221,12 @@ int main(int argc, const char *argv[]) {
     AppDelegate *delegate = [[AppDelegate alloc] init];
 
     if (strcmp(cmd, "run") == 0) {
+      if (HasHelpFlag(2, argc, argv)) {
+        PrintCommandUsage(FindCommand("run"));
+        return 0;
+      }
       for (int i = 2; i < argc; i++) {
-        if (IsHelpFlag(argv[i])) {
-          PrintCommandUsage(FindCommand("run"));
-          return 0;
-        } else if (strcmp(argv[i], "--silent") == 0) {
+        if (strcmp(argv[i], "--silent") == 0) {
           delegate.hud.silent = YES;
         } else {
           return UsageError("yknotch run", "yknotch run: unknown option: %s",
@@ -252,16 +256,17 @@ int main(int argc, const char *argv[]) {
             "yknotch: listening for YubiKey touch prompts (Ctrl+C to stop)\n");
       }
     } else if (strcmp(cmd, "preview") == 0) {
+      if (HasHelpFlag(2, argc, argv)) {
+        PrintCommandUsage(FindCommand("preview"));
+        return 0;
+      }
       delegate.previewMode = YES;
       delegate.previewDuration = 3.0;
       BOOL hasOutcome = NO;
       BOOL hasDuration = NO;
 
       for (int i = 2; i < argc; i++) {
-        if (IsHelpFlag(argv[i])) {
-          PrintCommandUsage(FindCommand("preview"));
-          return 0;
-        } else if (strcmp(argv[i], "--silent") == 0) {
+        if (strcmp(argv[i], "--silent") == 0) {
           delegate.hud.silent = YES;
         } else if (argv[i][0] == '-') {
           return UsageError("yknotch preview",
@@ -279,6 +284,12 @@ int main(int argc, const char *argv[]) {
                 "yknotch preview: invalid argument: %s (expected confirm, "
                 "timeout, or positive seconds)",
                 argv[i]);
+          }
+          if (d > kMaxPreviewSeconds) {
+            return UsageError(
+                "yknotch preview",
+                "yknotch preview: duration too large: %s (max %.0fs)",
+                argv[i], kMaxPreviewSeconds);
           }
           delegate.previewDuration = d;
           hasDuration = YES;

@@ -209,7 +209,7 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
   return [symbol imageWithSymbolConfiguration:cfg];
 }
 
-- (CGPathRef)createNotchPathExpanded:(BOOL)expanded {
+- (CGPathRef)createNotchPathExpanded:(BOOL)expanded CF_RETURNS_RETAINED {
   if (expanded) {
     return CreateNotchPath(self.currentTotalWidth, self.currentNotchHeight, 0,
                            kEarRadius, kBottomRadius);
@@ -353,7 +353,7 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
   [CATransaction commit];
 }
 
-- (void)startAnimations {
+- (void)startAnimationsWithPulseDelay:(NSTimeInterval)pulseDelay {
   if (self.usingNotchMode) {
     [self resetNotchElementsForWaiting];
 
@@ -364,6 +364,9 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
     pulse.duration = 0.68;
     pulse.autoreverses = YES;
     pulse.repeatCount = HUGE_VALF;
+    if (pulseDelay > 0) {
+      pulse.beginTime = CACurrentMediaTime() + pulseDelay;
+    }
     pulse.timingFunction = [CAMediaTimingFunction
         functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
     [self.leftIcon.layer addAnimation:pulse forKey:@"pulse"];
@@ -513,8 +516,11 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
   CGPathRef collapsedPath = [self createNotchPathExpanded:NO];
   CGPathRef expandedPath = [self createNotchPathExpanded:YES];
 
+  [self startAnimationsWithPulseDelay:kShowDuration];
+
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
+  [self.notchShape removeAnimationForKey:@"path"];
   self.notchShape.path = collapsedPath;
   self.leftIcon.alphaValue = 0.0;
   self.dotsContainer.alphaValue = 0.0;
@@ -523,7 +529,6 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
   [CATransaction commit];
 
   [self.panel orderFrontRegardless];
-  [self startAnimations];
 
   CABasicAnimation *pathAnim = [CABasicAnimation animationWithKeyPath:@"path"];
   pathAnim.fromValue = (__bridge id)collapsedPath;
@@ -532,7 +537,7 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
   pathAnim.timingFunction =
       [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
   self.notchShape.path = expandedPath;
-  [self.notchShape addAnimation:pathAnim forKey:@"expand"];
+  [self.notchShape addAnimation:pathAnim forKey:@"path"];
 
   [NSAnimationContext
       runAnimationGroup:^(NSAnimationContext *ctx) {
@@ -573,7 +578,7 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
     if (self.promptSoundID != 0) {
       AudioServicesPlaySystemSound(self.promptSoundID);
     }
-    [self startAnimations];
+    [self startAnimationsWithPulseDelay:0];
     self.leftIcon.alphaValue = 1.0;
     self.dotsContainer.alphaValue = 1.0;
     if (self.usingNotchMode) {
@@ -594,7 +599,7 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
       bump.timingFunction = [CAMediaTimingFunction
           functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
       self.notchShape.path = expandedPath;
-      [self.notchShape addAnimation:bump forKey:@"retrigger"];
+      [self.notchShape addAnimation:bump forKey:@"path"];
       CGPathRelease(expandedPath);
       CGPathRelease(dippedPath);
     } else {
@@ -633,7 +638,7 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
     [self.panel setFrame:hidden display:NO];
     self.panel.alphaValue = 0.0;
     [self.panel orderFrontRegardless];
-    [self startAnimations];
+    [self startAnimationsWithPulseDelay:0];
 
     [NSAnimationContext
         runAnimationGroup:^(NSAnimationContext *ctx) {
@@ -791,7 +796,7 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
     pathAnim.timingFunction =
         [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
     self.notchShape.path = collapsedPath;
-    [self.notchShape addAnimation:pathAnim forKey:@"collapse"];
+    [self.notchShape addAnimation:pathAnim forKey:@"path"];
     [CATransaction commit];
 
     [NSAnimationContext

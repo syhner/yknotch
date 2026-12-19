@@ -18,24 +18,28 @@ yknotch: $(SRCS) $(HDRS) VERSION
 	$(CC) $(OBJCFLAGS) $(CFLAGS) -DYKNOTCH_VERSION=\"$(VERSION)\" -DYKNOTCH_SOUNDS_DIR=\"$(DATADIR)\" $(FRAMEWORKS) $(SRCS) -o yknotch
 
 install: yknotch
-	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(DATADIR) \
-		$(DESTDIR)$(PREFIX)/share/zsh/site-functions \
-		$(DESTDIR)$(PREFIX)/share/bash-completion/completions \
-		$(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d
-	install -m 755 yknotch $(DESTDIR)$(BINDIR)/yknotch
-	install -m 644 sounds/prompt.wav $(DESTDIR)$(DATADIR)/prompt.wav
-	install -m 644 sounds/confirm.wav $(DESTDIR)$(DATADIR)/confirm.wav
-	install -m 644 sounds/timeout.wav $(DESTDIR)$(DATADIR)/timeout.wav
-	./yknotch completion zsh > $(DESTDIR)$(PREFIX)/share/zsh/site-functions/_yknotch
-	./yknotch completion bash > $(DESTDIR)$(PREFIX)/share/bash-completion/completions/yknotch
-	./yknotch completion fish > $(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/yknotch.fish
+	install -d "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(DATADIR)" \
+		"$(DESTDIR)$(PREFIX)/share/zsh/site-functions" \
+		"$(DESTDIR)$(PREFIX)/share/bash-completion/completions" \
+		"$(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d"
+	install -m 755 yknotch "$(DESTDIR)$(BINDIR)/yknotch"
+	install -m 644 sounds/prompt.wav "$(DESTDIR)$(DATADIR)/prompt.wav"
+	install -m 644 sounds/confirm.wav "$(DESTDIR)$(DATADIR)/confirm.wav"
+	install -m 644 sounds/timeout.wav "$(DESTDIR)$(DATADIR)/timeout.wav"
+	./yknotch completion zsh > "$(DESTDIR)$(PREFIX)/share/zsh/site-functions/_yknotch"
+	./yknotch completion bash > "$(DESTDIR)$(PREFIX)/share/bash-completion/completions/yknotch"
+	./yknotch completion fish > "$(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/yknotch.fish"
+	chmod 644 \
+		"$(DESTDIR)$(PREFIX)/share/zsh/site-functions/_yknotch" \
+		"$(DESTDIR)$(PREFIX)/share/bash-completion/completions/yknotch" \
+		"$(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/yknotch.fish"
 
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/yknotch
-	rm -f $(DESTDIR)$(PREFIX)/share/zsh/site-functions/_yknotch
-	rm -f $(DESTDIR)$(PREFIX)/share/bash-completion/completions/yknotch
-	rm -f $(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/yknotch.fish
-	rm -rf $(DESTDIR)$(DATADIR)
+	rm -f "$(DESTDIR)$(BINDIR)/yknotch"
+	rm -f "$(DESTDIR)$(PREFIX)/share/zsh/site-functions/_yknotch"
+	rm -f "$(DESTDIR)$(PREFIX)/share/bash-completion/completions/yknotch"
+	rm -f "$(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/yknotch.fish"
+	rm -rf "$(DESTDIR)$(DATADIR)"
 
 test: yknotch
 	./yknotch preview confirm 3
