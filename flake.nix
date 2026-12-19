@@ -26,7 +26,7 @@
         pkgs:
         pkgs.stdenv.mkDerivation (finalAttrs: {
           pname = "yknotch";
-          version = "0.1.1";
+          version = "0.2.0";
           src = self;
 
           makeFlags = [
@@ -54,7 +54,11 @@
         let
           cfg = config.services.yknotch;
           agentConfig = {
-            ProgramArguments = [ (lib.getExe cfg.package) ] ++ lib.optional cfg.silent "--silent";
+            ProgramArguments = [
+              (lib.getExe cfg.package)
+              "run"
+            ]
+            ++ lib.optional cfg.silent "--silent";
             KeepAlive = true;
             RunAtLoad = true;
           };

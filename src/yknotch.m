@@ -1,11 +1,18 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
+#import <errno.h>
+#import <fcntl.h>
+#import <limits.h>
 #import <mach-o/dyld.h>
+#import <math.h>
 #import <signal.h>
+#import <stdarg.h>
+#import <sys/file.h>
+#import <unistd.h>
 
 #ifndef YKNOTCH_VERSION
-#define YKNOTCH_VERSION "0.1.1"
+#define YKNOTCH_VERSION "0.2.0"
 #endif
 
 static const NSTimeInterval kFallbackHideDelay = 2.2;
@@ -939,48 +946,494 @@ static CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
 
 @end
 
-static void PrintUsage(FILE *stream) {
-  fprintf(stream,
-          "Usage: yknotch [options]\n"
-          "\n"
-          "Options:\n"
-          "  --silent                 Disable sound effects\n"
-          "  --test [seconds]         Preview waiting + confirm animation (default 3s)\n"
-          "  --test-timeout [seconds] Preview waiting + timeout animation (default 3s)\n"
-          "  -v, --version            Print version and exit\n"
-          "  -h, --help               Print this help and exit\n");
+static void GetLockPath(char *buf, size_t size) {
+  char tmp[PATH_MAX];
+  size_t len = confstr(_CS_DARWIN_USER_TEMP_DIR, tmp, sizeof(tmp));
+  if (len > 0 && len < sizeof(tmp)) {
+    snprintf(buf, size, "%syknotch.lock", tmp);
+  } else {
+    snprintf(buf, size, "/tmp/yknotch-%u.lock", (unsigned)getuid());
+  }
+}
+
+static pid_t ReadLockPid(int fd) {
+  char buf[32];
+  ssize_t n = pread(fd, buf, sizeof(buf) - 1, 0);
+  if (n <= 0) {
+    return 0;
+  }
+  buf[n] = '\0';
+  long pid = strtol(buf, NULL, 10);
+  return (pid > 0) ? (pid_t)pid : 0;
+}
+
+static int AcquireDaemonLock(pid_t *existingPid) {
+  char path[PATH_MAX];
+  GetLockPath(path, sizeof(path));
+
+  int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+  if (fd < 0) {
+    fprintf(stderr, "yknotch: failed to open lockfile %s: %s\n", path,
+            strerror(errno));
+    return -2;
+  }
+
+  if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+    if (errno == EWOULDBLOCK) {
+      if (existingPid) {
+        *existingPid = ReadLockPid(fd);
+      }
+      close(fd);
+      return -1;
+    }
+    fprintf(stderr, "yknotch: failed to lock %s: %s\n", path, strerror(errno));
+    close(fd);
+    return -2;
+  }
+
+  if (ftruncate(fd, 0) == 0) {
+    char pidBuf[32];
+    int n = snprintf(pidBuf, sizeof(pidBuf), "%ld\n", (long)getpid());
+    if (n > 0) {
+      (void)pwrite(fd, pidBuf, (size_t)n, 0);
+    }
+  }
+  return fd;
+}
+
+static int CheckDaemonStatus(void) {
+  char path[PATH_MAX];
+  GetLockPath(path, sizeof(path));
+
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    printf("yknotch: not running\n");
+    return 1;
+  }
+
+  if (flock(fd, LOCK_SH | LOCK_NB) != 0 && errno == EWOULDBLOCK) {
+    pid_t pid = ReadLockPid(fd);
+    close(fd);
+    if (pid > 0) {
+      printf("yknotch: running (pid %ld)\n", (long)pid);
+    } else {
+      printf("yknotch: running\n");
+    }
+    return 0;
+  }
+
+  flock(fd, LOCK_UN);
+  close(fd);
+  printf("yknotch: not running\n");
+  return 1;
+}
+
+typedef struct {
+  const char *shortFlag;
+  const char *longFlag;
+  const char *description;
+} OptionSpec;
+
+typedef struct {
+  const char *name;
+  const char *args;
+  const char *usage;
+  const char *description;
+  const OptionSpec *options;
+  size_t optionCount;
+} CommandSpec;
+
+static const OptionSpec kGlobalOptions[] = {
+    {"-h", "--help", "Print this help and exit"},
+    {"-V", "--version", "Print version and exit"},
+};
+
+static const OptionSpec kRunOptions[] = {
+    {NULL, "--silent", "Disable sound effects"},
+};
+
+static const OptionSpec kTestOptions[] = {
+    {NULL, "--timeout", "Preview timeout animation instead of confirm"},
+    {NULL, "--silent", "Disable sound effects"},
+};
+
+static const CommandSpec kCommands[] = {
+    {"run", NULL, "yknotch run [options]", "Listen for YubiKey touch prompts",
+     kRunOptions, sizeof(kRunOptions) / sizeof(kRunOptions[0])},
+    {"test", "[seconds]", "yknotch test [options] [seconds]",
+     "Preview the notch HUD animation (default 3s)", kTestOptions,
+     sizeof(kTestOptions) / sizeof(kTestOptions[0])},
+    {"status", NULL, "yknotch status", "Check if yknotch is running", NULL, 0},
+    {"completion", "<bash|zsh|fish>", "yknotch completion <bash|zsh|fish>",
+     "Generate shell completion script", NULL, 0},
+    {"version", NULL, "yknotch version", "Print version and exit", NULL, 0},
+    {"help", "[command]", "yknotch help [command]", "Print help and exit", NULL,
+     0},
+};
+
+static const size_t kCommandCount = sizeof(kCommands) / sizeof(kCommands[0]);
+static const size_t kGlobalOptionCount =
+    sizeof(kGlobalOptions) / sizeof(kGlobalOptions[0]);
+
+static const CommandSpec *FindCommand(const char *name) {
+  for (size_t i = 0; i < kCommandCount; i++) {
+    if (strcmp(kCommands[i].name, name) == 0) {
+      return &kCommands[i];
+    }
+  }
+  return NULL;
+}
+
+static void PrintOptionLine(const OptionSpec *opt) {
+  char label[48];
+  if (opt->shortFlag) {
+    snprintf(label, sizeof(label), "%s, %s", opt->shortFlag, opt->longFlag);
+  } else {
+    snprintf(label, sizeof(label), "%s", opt->longFlag);
+  }
+  printf("  %-26s %s\n", label, opt->description);
+}
+
+static void PrintUsage(void) {
+  printf("Usage: yknotch <command> [options]\n\nCommands:\n");
+  for (size_t i = 0; i < kCommandCount; i++) {
+    char label[48];
+    if (kCommands[i].args) {
+      snprintf(label, sizeof(label), "%s %s", kCommands[i].name,
+               kCommands[i].args);
+    } else {
+      snprintf(label, sizeof(label), "%s", kCommands[i].name);
+    }
+    printf("  %-26s %s\n", label, kCommands[i].description);
+  }
+  printf("\nOptions:\n");
+  for (size_t i = 0; i < kGlobalOptionCount; i++) {
+    PrintOptionLine(&kGlobalOptions[i]);
+  }
+  printf("\nRun 'yknotch <command> --help' for command options.\n");
+}
+
+static void PrintCommandUsage(const CommandSpec *spec) {
+  printf("Usage: %s\n\n%s.\n", spec->usage, spec->description);
+  if (spec->optionCount > 0) {
+    printf("\nOptions:\n");
+    for (size_t i = 0; i < spec->optionCount; i++) {
+      PrintOptionLine(&spec->options[i]);
+    }
+    PrintOptionLine(&kGlobalOptions[0]);
+  }
+}
+
+static void PrintZshCompletion(void) {
+  printf("#compdef yknotch\n\n"
+         "_yknotch() {\n"
+         "  local -a commands\n"
+         "  commands=(\n");
+  for (size_t i = 0; i < kCommandCount; i++) {
+    printf("    '%s:%s'\n", kCommands[i].name, kCommands[i].description);
+  }
+  printf("  )\n\n"
+         "  _arguments -C \\\n");
+  for (size_t i = 0; i < kGlobalOptionCount; i++) {
+    const OptionSpec *opt = &kGlobalOptions[i];
+    printf("    '(%s %s)'{%s,%s}'[%s]' \\\n", opt->shortFlag, opt->longFlag,
+           opt->shortFlag, opt->longFlag, opt->description);
+  }
+  printf("    '1:command:->command' \\\n"
+         "    '*::arg:->args'\n\n"
+         "  case \"$state\" in\n"
+         "    command)\n"
+         "      _describe -t commands 'yknotch command' commands\n"
+         "      ;;\n"
+         "    args)\n"
+         "      case \"$words[1]\" in\n");
+  for (size_t i = 0; i < kCommandCount; i++) {
+    const CommandSpec *cmd = &kCommands[i];
+    if (strcmp(cmd->name, "help") == 0) {
+      printf("        help)\n"
+             "          _describe -t commands 'yknotch command' commands\n"
+             "          ;;\n");
+      continue;
+    }
+    if (strcmp(cmd->name, "completion") == 0) {
+      printf("        completion)\n"
+             "          _arguments \\\n"
+             "            '(-h --help)'{-h,--help}'[Print this help and exit]' \\\n"
+             "            '1:shell:(bash zsh fish)'\n"
+             "          ;;\n");
+      continue;
+    }
+    if (cmd->optionCount == 0 && strcmp(cmd->name, "test") != 0) {
+      continue;
+    }
+    printf("        %s)\n"
+           "          _arguments \\\n",
+           cmd->name);
+    for (size_t j = 0; j < cmd->optionCount; j++) {
+      printf("            '%s[%s]' \\\n", cmd->options[j].longFlag,
+             cmd->options[j].description);
+    }
+    if (strcmp(cmd->name, "test") == 0) {
+      printf("            '(-h --help)'{-h,--help}'[Print this help and exit]' \\\n"
+             "            '1:seconds:'\n");
+    } else {
+      printf("            '(-h --help)'{-h,--help}'[Print this help and exit]'\n");
+    }
+    printf("          ;;\n");
+  }
+  printf("        *)\n"
+         "          _arguments \\\n"
+         "            '(-h --help)'{-h,--help}'[Print this help and exit]'\n"
+         "          ;;\n"
+         "      esac\n"
+         "      ;;\n"
+         "  esac\n"
+         "}\n\n"
+         "_yknotch \"$@\"\n");
+}
+
+static void PrintBashCompletion(void) {
+  printf("_yknotch() {\n"
+         "  local cur cmd\n"
+         "  COMPREPLY=()\n"
+         "  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n\n"
+         "  if [[ $COMP_CWORD -eq 1 ]]; then\n"
+         "    COMPREPLY=( $(compgen -W \"");
+  for (size_t i = 0; i < kCommandCount; i++) {
+    printf("%s%s", i == 0 ? "" : " ", kCommands[i].name);
+  }
+  for (size_t i = 0; i < kGlobalOptionCount; i++) {
+    printf(" %s %s", kGlobalOptions[i].shortFlag, kGlobalOptions[i].longFlag);
+  }
+  printf("\" -- \"$cur\") )\n"
+         "    return 0\n"
+         "  fi\n\n"
+         "  cmd=\"${COMP_WORDS[1]}\"\n"
+         "  case \"$cmd\" in\n");
+  for (size_t i = 0; i < kCommandCount; i++) {
+    const CommandSpec *cmd = &kCommands[i];
+    if (strcmp(cmd->name, "help") == 0) {
+      printf("    help)\n"
+             "      COMPREPLY=( $(compgen -W \"");
+      for (size_t j = 0; j < kCommandCount; j++) {
+        printf("%s%s", j == 0 ? "" : " ", kCommands[j].name);
+      }
+      printf("\" -- \"$cur\") )\n"
+             "      ;;\n");
+      continue;
+    }
+    if (strcmp(cmd->name, "completion") == 0) {
+      printf("    completion)\n"
+             "      COMPREPLY=( $(compgen -W \"bash zsh fish -h --help\" -- \"$cur\") )\n"
+             "      ;;\n");
+      continue;
+    }
+    if (cmd->optionCount == 0) {
+      continue;
+    }
+    printf("    %s)\n"
+           "      COMPREPLY=( $(compgen -W \"",
+           cmd->name);
+    for (size_t j = 0; j < cmd->optionCount; j++) {
+      printf("%s ", cmd->options[j].longFlag);
+    }
+    printf("-h --help\" -- \"$cur\") )\n"
+           "      ;;\n");
+  }
+  printf("    *)\n"
+         "      COMPREPLY=( $(compgen -W \"-h --help\" -- \"$cur\") )\n"
+         "      ;;\n"
+         "  esac\n"
+         "}\n\n"
+         "complete -F _yknotch yknotch\n");
+}
+
+static void PrintFishCompletion(void) {
+  printf("complete -c yknotch -f\n");
+  for (size_t i = 0; i < kGlobalOptionCount; i++) {
+    const OptionSpec *opt = &kGlobalOptions[i];
+    printf("complete -c yknotch -n \"__fish_use_subcommand\" -s %c -l %s -d \"%s\"\n",
+           opt->shortFlag[1], opt->longFlag + 2, opt->description);
+  }
+  for (size_t i = 0; i < kCommandCount; i++) {
+    printf("complete -c yknotch -n \"__fish_use_subcommand\" -a \"%s\" -d \"%s\"\n",
+           kCommands[i].name, kCommands[i].description);
+  }
+  for (size_t i = 0; i < kCommandCount; i++) {
+    const CommandSpec *cmd = &kCommands[i];
+    for (size_t j = 0; j < cmd->optionCount; j++) {
+      printf("complete -c yknotch -n \"__fish_seen_subcommand_from %s\" -l %s -d \"%s\"\n",
+             cmd->name, cmd->options[j].longFlag + 2,
+             cmd->options[j].description);
+    }
+    if (strcmp(cmd->name, "completion") == 0) {
+      printf("complete -c yknotch -n \"__fish_seen_subcommand_from completion\" -a \"bash zsh fish\"\n");
+    } else if (strcmp(cmd->name, "help") == 0) {
+      printf("complete -c yknotch -n \"__fish_seen_subcommand_from help\" -a \"");
+      for (size_t j = 0; j < kCommandCount; j++) {
+        printf("%s%s", j == 0 ? "" : " ", kCommands[j].name);
+      }
+      printf("\"\n");
+    }
+  }
+}
+
+static int UsageError(const char *helpCmd, const char *fmt, ...)
+    __attribute__((format(printf, 2, 3)));
+static int UsageError(const char *helpCmd, const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vfprintf(stderr, fmt, ap);
+  va_end(ap);
+  fprintf(stderr, "\nTry '%s --help' for more information.\n", helpCmd);
+  return 2;
 }
 
 int main(int argc, const char *argv[]) {
+  signal(SIGPIPE, SIG_IGN);
   @autoreleasepool {
-    YubiKeyTouchHUD *delegate = [[YubiKeyTouchHUD alloc] init];
-    for (int i = 1; i < argc; i++) {
-      if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-        PrintUsage(stdout);
+    if (argc < 2) {
+      PrintUsage();
+      return 0;
+    }
+
+    const char *cmd = argv[1];
+    if (strcmp(cmd, "-h") == 0 || strcmp(cmd, "--help") == 0) {
+      PrintUsage();
+      return 0;
+    }
+    if (strcmp(cmd, "help") == 0) {
+      if (argc == 2) {
+        PrintUsage();
         return 0;
-      } else if (strcmp(argv[i], "-v") == 0 ||
-                 strcmp(argv[i], "--version") == 0) {
-        printf("yknotch %s\n", YKNOTCH_VERSION);
-        return 0;
-      } else if (strcmp(argv[i], "--silent") == 0) {
-        delegate.silent = YES;
-      } else if (strcmp(argv[i], "--test") == 0 ||
-                 strcmp(argv[i], "--test-timeout") == 0) {
-        delegate.testMode = YES;
-        delegate.testTimeout = (strcmp(argv[i], "--test-timeout") == 0);
-        delegate.testDuration = 3.0;
-        if (i + 1 < argc && argv[i + 1][0] != '-') {
-          double d = atof(argv[i + 1]);
-          if (d > 0) {
-            delegate.testDuration = d;
-            i++;
-          }
-        }
-      } else {
-        fprintf(stderr, "yknotch: unknown option: %s\n\n", argv[i]);
-        PrintUsage(stderr);
-        return 2;
       }
+      if (argc > 3) {
+        return UsageError("yknotch", "yknotch help: unexpected argument: %s",
+                          argv[3]);
+      }
+      const CommandSpec *spec = FindCommand(argv[2]);
+      if (!spec) {
+        return UsageError("yknotch", "yknotch: unknown command: %s", argv[2]);
+      }
+      PrintCommandUsage(spec);
+      return 0;
+    }
+    if (strcmp(cmd, "-V") == 0 || strcmp(cmd, "--version") == 0 ||
+        strcmp(cmd, "version") == 0) {
+      printf("yknotch %s\n", YKNOTCH_VERSION);
+      return 0;
+    }
+    if (strcmp(cmd, "completion") == 0) {
+      if (argc < 3) {
+        return UsageError("yknotch completion",
+                          "yknotch completion: missing shell (expected bash, zsh, or fish)");
+      }
+      if (strcmp(argv[2], "-h") == 0 || strcmp(argv[2], "--help") == 0) {
+        PrintCommandUsage(FindCommand("completion"));
+        return 0;
+      }
+      if (argc > 3) {
+        return UsageError("yknotch completion",
+                          "yknotch completion: unexpected argument: %s",
+                          argv[3]);
+      }
+      if (strcmp(argv[2], "zsh") == 0) {
+        PrintZshCompletion();
+        return 0;
+      }
+      if (strcmp(argv[2], "bash") == 0) {
+        PrintBashCompletion();
+        return 0;
+      }
+      if (strcmp(argv[2], "fish") == 0) {
+        PrintFishCompletion();
+        return 0;
+      }
+      return UsageError("yknotch completion",
+                        "yknotch completion: unsupported shell: %s (expected bash, zsh, or fish)",
+                        argv[2]);
+    }
+    if (strcmp(cmd, "status") == 0) {
+      if (argc > 2) {
+        if (strcmp(argv[2], "-h") == 0 || strcmp(argv[2], "--help") == 0) {
+          PrintCommandUsage(FindCommand("status"));
+          return 0;
+        }
+        return UsageError("yknotch status",
+                          "yknotch status: unexpected argument: %s", argv[2]);
+      }
+      return CheckDaemonStatus();
+    }
+
+    YubiKeyTouchHUD *delegate = [[YubiKeyTouchHUD alloc] init];
+    int lockFd = -1;
+
+    if (strcmp(cmd, "run") == 0) {
+      for (int i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+          PrintCommandUsage(FindCommand("run"));
+          return 0;
+        } else if (strcmp(argv[i], "--silent") == 0) {
+          delegate.silent = YES;
+        } else {
+          return UsageError("yknotch run", "yknotch run: unknown option: %s",
+                            argv[i]);
+        }
+      }
+
+      pid_t existingPid = 0;
+      lockFd = AcquireDaemonLock(&existingPid);
+      if (lockFd == -1) {
+        if (existingPid > 0) {
+          fprintf(stderr, "yknotch: already running (pid %ld)\n",
+                  (long)existingPid);
+        } else {
+          fprintf(stderr, "yknotch: already running\n");
+        }
+        return 1;
+      }
+      if (lockFd < 0) {
+        return 1;
+      }
+
+      if (isatty(STDERR_FILENO)) {
+        fprintf(stderr,
+                "yknotch: listening for YubiKey touch prompts (Ctrl+C to stop)\n");
+      }
+    } else if (strcmp(cmd, "test") == 0) {
+      delegate.testMode = YES;
+      delegate.testDuration = 3.0;
+      BOOL hasDuration = NO;
+
+      for (int i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+          PrintCommandUsage(FindCommand("test"));
+          return 0;
+        } else if (strcmp(argv[i], "--timeout") == 0) {
+          delegate.testTimeout = YES;
+        } else if (strcmp(argv[i], "--silent") == 0) {
+          delegate.silent = YES;
+        } else if (argv[i][0] == '-') {
+          return UsageError("yknotch test", "yknotch test: unknown option: %s",
+                            argv[i]);
+        } else if (!hasDuration) {
+          char *end = NULL;
+          double d = strtod(argv[i], &end);
+          if (end == argv[i] || *end != '\0' || !isfinite(d) || d <= 0) {
+            return UsageError(
+                "yknotch test",
+                "yknotch test: invalid duration: %s (expected positive number of seconds)",
+                argv[i]);
+          }
+          delegate.testDuration = d;
+          hasDuration = YES;
+        } else {
+          return UsageError("yknotch test",
+                            "yknotch test: unexpected argument: %s", argv[i]);
+        }
+      }
+    } else {
+      return UsageError("yknotch", "yknotch: unknown command: %s", cmd);
     }
 
     NSApplication *app = [NSApplication sharedApplication];
@@ -1004,6 +1457,10 @@ int main(int argc, const char *argv[]) {
 
     app.delegate = delegate;
     [app run];
+
+    if (lockFd >= 0) {
+      close(lockFd);
+    }
   }
   return 0;
 }

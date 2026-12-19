@@ -42,8 +42,8 @@ services.yknotch = {
 You can also preview it without installing:
 
 ```sh
-nix run github:syhner/yknotch -- --test
-nix run github:syhner/yknotch -- --test-timeout
+nix run github:syhner/yknotch -- test
+nix run github:syhner/yknotch -- test --timeout
 ```
 
 ### From source
@@ -69,6 +69,7 @@ Save to `~/Library/LaunchAgents/com.yknotch.agent.plist`:
   <key>ProgramArguments</key>
   <array>
     <string>/usr/local/bin/yknotch</string>
+    <string>run</string>
   </array>
   <key>RunAtLoad</key>
   <true/>
@@ -86,17 +87,24 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.yknotch.agent.plis
 
 </details>
 
-## CLI options
+## CLI
 
 ```text
-Usage: yknotch [options]
+Usage: yknotch <command> [options]
 
-Options:
+Commands:
+  run                      Listen for YubiKey touch prompts
+  test [seconds]           Preview the notch HUD animation (default 3s)
+  status                   Check if yknotch is running
+  version                  Print version and exit
+  help                     Print this help and exit
+
+Run options:
   --silent                 Disable sound effects
-  --test [seconds]         Preview waiting + confirm animation (default 3s)
-  --test-timeout [seconds] Preview waiting + timeout animation (default 3s)
-  -v, --version            Print version and exit
-  -h, --help               Print this help and exit
+
+Test options:
+  --timeout                Preview timeout animation instead of confirm
+  --silent                 Disable sound effects
 ```
 
 ## How it works
