@@ -391,6 +391,7 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
       group.autoreverses = YES;
       group.repeatCount = HUGE_VALF;
       group.beginTime = now + i * 0.14;
+      group.fillMode = kCAFillModeBackwards;
       group.timingFunction = [CAMediaTimingFunction
           functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
       [dot addAnimation:group forKey:@"wave"];
