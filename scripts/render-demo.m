@@ -1,6 +1,9 @@
-#define main yknotch_main
-#include "../src/yknotch.m"
-#undef main
+#import "../src/hud.h"
+
+#import <QuartzCore/QuartzCore.h>
+#import <math.h>
+#import <stdio.h>
+#import <stdlib.h>
 
 static const int kW = 640;
 static const int kH = 104;
@@ -59,88 +62,12 @@ static void DrawBackdrop(CGContextRef ctx, CGFloat w, CGFloat h) {
 
 @implementation DemoRecorder
 
-- (void)configureFixedNotch {
-  CGFloat totalWidth = kNotchW + 2.0 * (kWingWidth + kEarRadius);
-  self.hud.usingNotchMode = YES;
-  self.hud.currentNotchWidth = kNotchW;
-  self.hud.currentTotalWidth = totalWidth;
-  self.hud.currentNotchHeight = kNotchH;
-
-  self.hud.panel.hasShadow = NO;
-  [self.hud.panel setFrame:NSMakeRect(-4000, -4000, totalWidth, kNotchH)
-                   display:NO];
-  self.hud.rootView.frame = NSMakeRect(0, 0, totalWidth, kNotchH);
-  self.hud.notchContainer.frame = NSMakeRect(0, 0, totalWidth, kNotchH);
-  self.hud.notchShape.frame = CGRectMake(0, 0, totalWidth, kNotchH);
-
-  self.hud.notchContainer.hidden = NO;
-  self.hud.pillView.hidden = YES;
-
-  NSSize iconSize = NSMakeSize(20, 20);
-  CGFloat leftWingCenterX = kEarRadius + kWingWidth / 2.0;
-  self.hud.leftIcon.frame = NSMakeRect(
-      round(leftWingCenterX - iconSize.width / 2.0),
-      round((kNotchH - iconSize.height) / 2.0), iconSize.width,
-      iconSize.height);
-
-  CGFloat dotsWidth = kDotCount * kDotSize + (kDotCount - 1) * kDotGap;
-  CGFloat rightWingCenterX = totalWidth - kEarRadius - kWingWidth / 2.0;
-  self.hud.dotsContainer.frame = NSMakeRect(
-      round(rightWingCenterX - dotsWidth / 2.0),
-      round((kNotchH - kDotSize) / 2.0), dotsWidth, kDotSize);
-
-  NSSize checkSize = NSMakeSize(18, 18);
-  self.hud.checkIcon.frame = NSMakeRect(
-      round(rightWingCenterX - checkSize.width / 2.0),
-      round((kNotchH - checkSize.height) / 2.0), checkSize.width,
-      checkSize.height);
-}
+static const NSPoint kOffscreenOrigin = {-4000, -4000};
 
 - (void)showFixedHUD {
-  self.hud.state = HUDStateWaiting;
-  self.hud.animationToken++;
-  [self configureFixedNotch];
-
-  CGFloat collapsedW = kNotchW + 2.0 * kEarRadius;
-  CGFloat collapsedX = (self.hud.currentTotalWidth - collapsedW) / 2.0;
-  CGPathRef collapsedPath =
-      CreateNotchPath(collapsedW, kNotchH, collapsedX, kEarRadius, kBottomRadius);
-  CGPathRef expandedPath = CreateNotchPath(
-      self.hud.currentTotalWidth, kNotchH, 0, kEarRadius, kBottomRadius);
-
-  [CATransaction begin];
-  [CATransaction setDisableActions:YES];
-  self.hud.notchShape.path = collapsedPath;
-  self.hud.leftIcon.alphaValue = 0.0;
-  self.hud.dotsContainer.alphaValue = 0.0;
-  self.hud.checkIcon.alphaValue = 0.0;
-  self.hud.panel.alphaValue = 1.0;
-  [CATransaction commit];
-
-  [self.hud.panel orderFrontRegardless];
-  [self.hud startAnimations];
-
-  CABasicAnimation *pathAnim = [CABasicAnimation animationWithKeyPath:@"path"];
-  pathAnim.fromValue = (__bridge id)collapsedPath;
-  pathAnim.toValue = (__bridge id)expandedPath;
-  pathAnim.duration = kShowDuration;
-  pathAnim.timingFunction =
-      [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-  self.hud.notchShape.path = expandedPath;
-  [self.hud.notchShape addAnimation:pathAnim forKey:@"expand"];
-
-  [NSAnimationContext
-      runAnimationGroup:^(NSAnimationContext *ctx) {
-        ctx.duration = kShowDuration;
-        ctx.timingFunction = [CAMediaTimingFunction
-            functionWithName:kCAMediaTimingFunctionEaseOut];
-        [[self.hud.leftIcon animator] setAlphaValue:1.0];
-        [[self.hud.dotsContainer animator] setAlphaValue:1.0];
-      }
-      completionHandler:nil];
-
-  CGPathRelease(collapsedPath);
-  CGPathRelease(expandedPath);
+  [self.hud showInNotchWithWidth:kNotchW
+                          height:kNotchH
+                          origin:kOffscreenOrigin];
 }
 
 - (void)captureFrame {
@@ -204,8 +131,10 @@ static void DrawBackdrop(CGContextRef ctx, CGFloat w, CGFloat h) {
   (void)notification;
   self.hud = [[YubiKeyTouchHUD alloc] init];
   self.hud.silent = YES;
-  [self.hud setupPanel];
-  [self configureFixedNotch];
+  [self.hud setup];
+  [self.hud configureNotchWithWidth:kNotchW
+                             height:kNotchH
+                             origin:kOffscreenOrigin];
 
   self.totalFrames = 414; // 6.9s at 60fps
   self.timer = [NSTimer scheduledTimerWithTimeInterval:(1.0 / kFPS)

@@ -7,7 +7,7 @@ https://github.com/user-attachments/assets/264cf2c0-5301-4b24-8ce3-f060f3754a23
 - **Notch-native:** Expands horizontally out of the MacBook notch with a pulsing Touch ID icon and 3 waving dots (falls back to a floating pill on non-notched / external displays).
 - **Instant feedback:** Morphs into a green checkmark on touch, or a red `×` on timeout, with subtle custom sound effects.
 - **Zero permissions:** Streams macOS's built-in `usbsmartcardreaderd` logs and plays audio via `AudioToolbox` — no Accessibility, Input Monitoring, Microphone, or Notification Center permissions required.
-- **Tiny:** Single Objective-C file (`Cocoa` + `QuartzCore` + `AudioToolbox` + `CryptoTokenKit`), zero external dependencies.
+- **Tiny:** Small Objective-C codebase (`Cocoa` + `QuartzCore` + `AudioToolbox` + `PCSC`), zero external dependencies.
 
 ## Scope
 

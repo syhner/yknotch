@@ -5,14 +5,16 @@ VERSION ?= 0.3.0
 
 CC ?= clang
 CFLAGS ?= -fobjc-arc -O2 -Wall -Wextra
-FRAMEWORKS = -framework Cocoa -framework QuartzCore -framework AudioToolbox -framework CryptoTokenKit
+FRAMEWORKS = -framework Cocoa -framework QuartzCore -framework AudioToolbox -framework PCSC
+SRCS = src/hud.m src/monitor.m src/cli.m src/main.m
+HDRS = src/hud.h src/monitor.h src/cli.h
 
 .PHONY: all install uninstall test test-timeout clean
 
 all: yknotch
 
-yknotch: src/yknotch.m
-	$(CC) $(CFLAGS) -DYKNOTCH_VERSION=\"$(VERSION)\" -DYKNOTCH_SOUNDS_DIR=\"$(DATADIR)\" $(FRAMEWORKS) src/yknotch.m -o yknotch
+yknotch: $(SRCS) $(HDRS)
+	$(CC) $(CFLAGS) -DYKNOTCH_VERSION=\"$(VERSION)\" -DYKNOTCH_SOUNDS_DIR=\"$(DATADIR)\" $(FRAMEWORKS) $(SRCS) -o yknotch
 
 install: yknotch
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(DATADIR) \

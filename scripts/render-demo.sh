@@ -7,9 +7,9 @@ out="${1:-$repo_root/demo.mp4}"
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 
-clang -fobjc-arc -O2 \
-  -framework Cocoa -framework QuartzCore -framework AudioToolbox -framework CryptoTokenKit \
-  "$repo_root/scripts/render-demo.m" -o "$tmpdir/render-demo"
+clang -fobjc-arc -O2 -Wall -Wextra \
+  -framework Cocoa -framework QuartzCore -framework AudioToolbox \
+  "$repo_root/src/hud.m" "$repo_root/scripts/render-demo.m" -o "$tmpdir/render-demo"
 
 "$tmpdir/render-demo" "$tmpdir/demo.bgra"
 

@@ -1,0 +1,304 @@
+#import "cli.h"
+#import "hud.h"
+#import "monitor.h"
+
+#import <Cocoa/Cocoa.h>
+#import <math.h>
+#import <signal.h>
+#import <stdio.h>
+#import <stdlib.h>
+#import <string.h>
+#import <unistd.h>
+
+#ifndef YKNOTCH_VERSION
+#define YKNOTCH_VERSION "0.3.0"
+#endif
+
+@interface AppDelegate : NSObject <NSApplicationDelegate>
+@property(strong, nonatomic) YubiKeyTouchHUD *hud;
+@property(strong, nonatomic) TouchMonitor *monitor;
+@property(assign, nonatomic) int lockFd;
+@property(assign, nonatomic) BOOL previewMode;
+@property(assign, nonatomic) BOOL previewTimeout;
+@property(assign, nonatomic) NSTimeInterval previewDuration;
+@end
+
+@implementation AppDelegate
+
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    _hud = [[YubiKeyTouchHUD alloc] init];
+    _lockFd = -1;
+  }
+  return self;
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+  (void)notification;
+  [self.hud setup];
+
+  if (self.previewMode) {
+    [self.hud show];
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW,
+                      (int64_t)(self.previewDuration * NSEC_PER_SEC)),
+        dispatch_get_main_queue(), ^{
+          [self.hud dismissWithMode:(self.previewTimeout ? HUDDismissTimeout
+                                                         : HUDDismissConfirm)
+                         completion:^{
+                           [NSApp terminate:nil];
+                         }];
+        });
+    return;
+  }
+
+  self.monitor = [[TouchMonitor alloc] init];
+  YubiKeyTouchHUD *hud = self.hud;
+  self.monitor.onHeartbeat = ^{
+    [hud heartbeat];
+  };
+  self.monitor.onConfirm = ^{
+    [hud dismissWithMode:HUDDismissConfirm completion:nil];
+  };
+  self.monitor.onTimeout = ^{
+    [hud dismissWithMode:HUDDismissTimeout completion:nil];
+  };
+  self.monitor.onExit = ^{
+    [NSApp terminate:nil];
+  };
+
+  NSError *error = nil;
+  if (![self.monitor startWithError:&error]) {
+    fprintf(stderr, "yknotch: failed to launch log stream: %s\n",
+            error.localizedDescription.UTF8String);
+    if (self.lockFd >= 0) {
+      close(self.lockFd);
+      self.lockFd = -1;
+    }
+    exit(1);
+  }
+}
+
+- (void)applicationWillTerminate:(NSNotification *)notification {
+  (void)notification;
+  [self.monitor stop];
+  if (self.lockFd >= 0) {
+    close(self.lockFd);
+    self.lockFd = -1;
+  }
+}
+
+@end
+
+static BOOL IsHelpFlag(const char *arg) {
+  return strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0;
+}
+
+// Returns -1 if no extra args (proceed), 0 if --help was printed, or 2 on error.
+static int CheckNoArgsCommand(const char *cmd, int argc, const char *argv[]) {
+  if (argc <= 2) {
+    return -1;
+  }
+  if (IsHelpFlag(argv[2])) {
+    PrintCommandUsage(FindCommand(cmd));
+    return 0;
+  }
+  char helpCmd[64];
+  snprintf(helpCmd, sizeof(helpCmd), "yknotch %s", cmd);
+  return UsageError(helpCmd, "yknotch %s: unexpected argument: %s", cmd,
+                    argv[2]);
+}
+
+int main(int argc, const char *argv[]) {
+  signal(SIGPIPE, SIG_IGN);
+  @autoreleasepool {
+    if (argc < 2) {
+      PrintUsage();
+      return 0;
+    }
+
+    const char *cmd = argv[1];
+    if (IsHelpFlag(cmd)) {
+      PrintUsage();
+      return 0;
+    }
+    if (strcmp(cmd, "help") == 0) {
+      if (argc == 2) {
+        PrintUsage();
+        return 0;
+      }
+      if (IsHelpFlag(argv[2])) {
+        PrintCommandUsage(FindCommand("help"));
+        return 0;
+      }
+      if (argc > 3) {
+        return UsageError("yknotch help", "yknotch help: unexpected argument: %s",
+                          argv[3]);
+      }
+      const CommandSpec *spec = FindCommand(argv[2]);
+      if (!spec) {
+        return UsageError("yknotch", "yknotch: unknown command: %s", argv[2]);
+      }
+      PrintCommandUsage(spec);
+      return 0;
+    }
+    if (strcmp(cmd, "-V") == 0 || strcmp(cmd, "--version") == 0) {
+      printf("yknotch %s\n", YKNOTCH_VERSION);
+      return 0;
+    }
+    if (strcmp(cmd, "version") == 0) {
+      int check = CheckNoArgsCommand("version", argc, argv);
+      if (check >= 0) {
+        return check;
+      }
+      printf("yknotch %s\n", YKNOTCH_VERSION);
+      return 0;
+    }
+    if (strcmp(cmd, "completion") == 0) {
+      if (argc < 3) {
+        return UsageError(
+            "yknotch completion",
+            "yknotch completion: missing shell (expected bash, zsh, or fish)");
+      }
+      if (IsHelpFlag(argv[2])) {
+        PrintCommandUsage(FindCommand("completion"));
+        return 0;
+      }
+      if (argc > 3) {
+        return UsageError("yknotch completion",
+                          "yknotch completion: unexpected argument: %s",
+                          argv[3]);
+      }
+      if (strcmp(argv[2], "zsh") == 0) {
+        PrintZshCompletion();
+        return 0;
+      }
+      if (strcmp(argv[2], "bash") == 0) {
+        PrintBashCompletion();
+        return 0;
+      }
+      if (strcmp(argv[2], "fish") == 0) {
+        PrintFishCompletion();
+        return 0;
+      }
+      return UsageError("yknotch completion",
+                        "yknotch completion: unsupported shell: %s (expected "
+                        "bash, zsh, or fish)",
+                        argv[2]);
+    }
+    if (strcmp(cmd, "status") == 0) {
+      int check = CheckNoArgsCommand("status", argc, argv);
+      if (check >= 0) {
+        return check;
+      }
+      return CheckDaemonStatus();
+    }
+    if (strcmp(cmd, "doctor") == 0) {
+      int check = CheckNoArgsCommand("doctor", argc, argv);
+      if (check >= 0) {
+        return check;
+      }
+      return RunDoctor(UseColor(stdout));
+    }
+
+    AppDelegate *delegate = [[AppDelegate alloc] init];
+
+    if (strcmp(cmd, "run") == 0) {
+      for (int i = 2; i < argc; i++) {
+        if (IsHelpFlag(argv[i])) {
+          PrintCommandUsage(FindCommand("run"));
+          return 0;
+        } else if (strcmp(argv[i], "--silent") == 0) {
+          delegate.hud.silent = YES;
+        } else {
+          return UsageError("yknotch run", "yknotch run: unknown option: %s",
+                            argv[i]);
+        }
+      }
+
+      pid_t existingPid = 0;
+      int lockFd = AcquireDaemonLock(&existingPid);
+      if (lockFd == -1) {
+        if (existingPid > 0) {
+          fprintf(stderr, "yknotch: already running (pid %ld)\n",
+                  (long)existingPid);
+        } else {
+          fprintf(stderr, "yknotch: already running\n");
+        }
+        return 1;
+      }
+      if (lockFd < 0) {
+        return 1;
+      }
+      delegate.lockFd = lockFd;
+
+      if (isatty(STDERR_FILENO)) {
+        fprintf(
+            stderr,
+            "yknotch: listening for YubiKey touch prompts (Ctrl+C to stop)\n");
+      }
+    } else if (strcmp(cmd, "preview") == 0) {
+      delegate.previewMode = YES;
+      delegate.previewDuration = 3.0;
+      BOOL hasOutcome = NO;
+      BOOL hasDuration = NO;
+
+      for (int i = 2; i < argc; i++) {
+        if (IsHelpFlag(argv[i])) {
+          PrintCommandUsage(FindCommand("preview"));
+          return 0;
+        } else if (strcmp(argv[i], "--silent") == 0) {
+          delegate.hud.silent = YES;
+        } else if (argv[i][0] == '-') {
+          return UsageError("yknotch preview",
+                            "yknotch preview: unknown option: %s", argv[i]);
+        } else if (!hasOutcome && (strcmp(argv[i], "confirm") == 0 ||
+                                   strcmp(argv[i], "timeout") == 0)) {
+          delegate.previewTimeout = (strcmp(argv[i], "timeout") == 0);
+          hasOutcome = YES;
+        } else if (!hasDuration) {
+          char *end = NULL;
+          double d = strtod(argv[i], &end);
+          if (end == argv[i] || *end != '\0' || !isfinite(d) || d <= 0) {
+            return UsageError(
+                "yknotch preview",
+                "yknotch preview: invalid argument: %s (expected confirm, "
+                "timeout, or positive seconds)",
+                argv[i]);
+          }
+          delegate.previewDuration = d;
+          hasDuration = YES;
+        } else {
+          return UsageError("yknotch preview",
+                            "yknotch preview: unexpected argument: %s",
+                            argv[i]);
+        }
+      }
+    } else {
+      return UsageError("yknotch", "yknotch: unknown command: %s", cmd);
+    }
+
+    NSApplication *app = [NSApplication sharedApplication];
+    [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
+
+    const int sigs[] = {SIGTERM, SIGINT};
+    NSMutableArray *signalSources = [NSMutableArray arrayWithCapacity:2];
+    for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
+      signal(sigs[i], SIG_IGN);
+      dispatch_source_t src = dispatch_source_create(
+          DISPATCH_SOURCE_TYPE_SIGNAL, (uintptr_t)sigs[i], 0,
+          dispatch_get_main_queue());
+      dispatch_source_set_event_handler(src, ^{
+        [app terminate:nil];
+      });
+      dispatch_resume(src);
+      [signalSources addObject:src];
+    }
+
+    app.delegate = delegate;
+    [app run];
+    (void)signalSources;
+  }
+  return 0;
+}
