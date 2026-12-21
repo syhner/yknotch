@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="#071410">
+  <title>yknotch</title>
+  <defs>
+    <linearGradient id="green" x2="0" y2="1">
+      <stop stop-color="#79f6a5"/>
+      <stop offset="1" stop-color="#30d159"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#green)"/>
+  <path d="M28 0h72q-6 0-6 6v5q0 12-12 12H46q-12 0-12-12V6q0-6-6-6Z"/>
+  <g fill="#64eb92">
+    <circle cx="51" cy="11" r="3.5"/>
+    <circle cx="64" cy="11" r="3.5"/>
+    <circle cx="77" cy="11" r="3.5"/>
+  </g>
+  <g fill="none" stroke="#071410" stroke-width="6" stroke-linecap="round">
+    <path d="M28 60a39 39 0 0 1 72 0"/>
+    <path d="M25 74q0 9-3 15M103 74q0 11 3 18"/>
+    <path d="M30 98q5-10 5-24a29 29 0 0 1 45-24"/>
+    <path d="M88 58q5 7 5 16 0 16 5 26"/>
+    <path d="M39 104q6-12 6-30a19 19 0 0 1 38 0q0 18 6 31"/>
+    <path d="M49 108q3-7 4-14M55 83v-9a9 9 0 0 1 18 0q0 20 6 35"/>
+    <path d="M64 74q0 22 5 36M59 110l1-4"/>
+  </g>
+</svg>
