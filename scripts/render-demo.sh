@@ -17,7 +17,13 @@ fi
 
 "$tmpdir/render-demo" "$tmpdir/demo.bgra"
 
-python3 - "$repo_root/sounds" "$tmpdir/demo-audio.wav" <<'EOF'
+if [[ "$out" == *.webp ]]; then
+  ffmpeg_args=(
+    -y -f rawvideo -pix_fmt bgra -s 1280x304 -r 60 -i "$tmpdir/demo.bgra"
+    -c:v libwebp_anim -loop 0 -lossless 0 -quality 85 -compression_level 6 "$out"
+  )
+else
+  python3 - "$repo_root/sounds" "$tmpdir/demo-audio.wav" <<'EOF'
 import struct, sys, wave
 
 sounds_dir, out_wav = sys.argv[1], sys.argv[2]
@@ -48,12 +54,13 @@ with wave.open(out_wav, "wb") as wf:
     wf.writeframes(struct.pack("<" + "h" * n, *[int(max(-0.98, min(0.98, s)) * 32767) for s in out]))
 EOF
 
-ffmpeg_args=(
-  -y -f rawvideo -pix_fmt bgra -s 1280x304 -r 60 -i "$tmpdir/demo.bgra"
-  -i "$tmpdir/demo-audio.wav"
-  -c:v libx264 -pix_fmt yuv420p -crf 14 -preset slow -movflags +faststart
-  -c:a aac -b:a 192k "$out"
-)
+  ffmpeg_args=(
+    -y -f rawvideo -pix_fmt bgra -s 1280x304 -r 60 -i "$tmpdir/demo.bgra"
+    -i "$tmpdir/demo-audio.wav"
+    -c:v libx264 -pix_fmt yuv420p -crf 14 -preset slow -movflags +faststart
+    -c:a aac -b:a 192k "$out"
+  )
+fi
 
 if command -v ffmpeg >/dev/null 2>&1; then
   ffmpeg "${ffmpeg_args[@]}" 2>/dev/null

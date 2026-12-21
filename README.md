@@ -2,7 +2,14 @@
 
 Never miss a YubiKey touch prompt again. A native macOS notch HUD that expands when your key needs a touch.
 
+![yknotch notch HUD demo](assets/demo.webp)
+
+<details>
+<summary>Watch with sound</summary>
+
 https://github.com/user-attachments/assets/12b47f1b-7177-48e7-9607-eaf8391101d7
+
+</details>
 
 - **Notch-native:** Expands horizontally out of the MacBook notch with a pulsing Touch ID icon and 3 waving dots (falls back to a floating pill on non-notched / external displays).
 - **Touch feedback:** Shows a green checkmark on success or a red `×` on timeout or denial, with subtle custom sound effects.
