@@ -1,4 +1,4 @@
-# <img src="assets/yknotch.svg" width="40" height="40" align="absmiddle" alt=""> yknotch
+# <img src="assets/yknotch.svg" width="32" height="32" align="absmiddle" alt=""> yknotch
 
 Never miss a YubiKey touch prompt again. A native macOS notch HUD that expands the instant your key needs a touch.
 
