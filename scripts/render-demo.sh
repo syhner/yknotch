@@ -11,6 +11,10 @@ clang -fobjc-arc -O2 -Wall -Wextra \
   -framework Cocoa -framework QuartzCore -framework AudioToolbox \
   "$repo_root/src/hud.m" "$repo_root/scripts/render-demo.m" -o "$tmpdir/render-demo"
 
+if [[ "$out" == --social ]]; then
+  exec "$tmpdir/render-demo" --social "$repo_root/assets/social-preview.png"
+fi
+
 "$tmpdir/render-demo" "$tmpdir/demo.bgra"
 
 python3 - "$repo_root/sounds" "$tmpdir/demo-audio.wav" <<'EOF'
@@ -45,9 +49,9 @@ with wave.open(out_wav, "wb") as wf:
 EOF
 
 ffmpeg_args=(
-  -y -f rawvideo -pix_fmt bgra -s 1280x208 -r 60 -i "$tmpdir/demo.bgra"
+  -y -f rawvideo -pix_fmt bgra -s 1280x304 -r 60 -i "$tmpdir/demo.bgra"
   -i "$tmpdir/demo-audio.wav"
-  -c:v libx264 -pix_fmt yuv420p -crf 18 -preset slow -movflags +faststart
+  -c:v libx264 -pix_fmt yuv420p -crf 14 -preset slow -movflags +faststart
   -c:a aac -b:a 192k "$out"
 )
 
