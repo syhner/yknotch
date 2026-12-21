@@ -65,14 +65,23 @@ static const double kMaxPreviewSeconds = 86400.0;
 
   self.monitor = [[TouchMonitor alloc] init];
   YubiKeyTouchHUD *hud = self.hud;
-  self.monitor.onHeartbeat = ^{
-    [hud heartbeat];
-  };
-  self.monitor.onConfirm = ^{
-    [hud dismissWithMode:HUDDismissConfirm completion:nil];
-  };
-  self.monitor.onTimeout = ^{
-    [hud dismissWithMode:HUDDismissTimeout completion:nil];
+  self.monitor.onEvent = ^(TouchEvent event) {
+    switch (event) {
+    case TouchEventPrompt:
+      [hud show];
+      break;
+    case TouchEventConfirm:
+      [hud dismissWithMode:HUDDismissConfirm completion:nil];
+      break;
+    case TouchEventTimeout:
+      [hud dismissWithMode:HUDDismissTimeout completion:nil];
+      break;
+    case TouchEventDismiss:
+      [hud dismissWithMode:HUDDismissQuiet completion:nil];
+      break;
+    case TouchEventNone:
+      break;
+    }
   };
   __weak AppDelegate *weakSelf = self;
   self.monitor.onExit = ^{

@@ -6,11 +6,11 @@ VERSION ?= $(shell cat VERSION)
 CC ?= clang
 OBJCFLAGS = -fobjc-arc
 CFLAGS ?= -O2 -Wall -Wextra
-FRAMEWORKS = -framework Cocoa -framework QuartzCore -framework AudioToolbox -framework PCSC
-SRCS = src/hud.m src/monitor.m src/cli.m src/main.m
-HDRS = src/hud.h src/monitor.h src/cli.h
+FRAMEWORKS = -framework Cocoa -framework QuartzCore -framework AudioToolbox -framework PCSC -framework IOKit
+SRCS = src/hud.m src/monitor.m src/detector.m src/cli.m src/main.m
+HDRS = src/hud.h src/monitor.h src/detector.h src/cli.h
 
-.PHONY: all install uninstall test test-timeout clean
+.PHONY: all install uninstall test preview test-timeout clean
 
 all: yknotch
 
@@ -41,11 +41,17 @@ uninstall:
 	rm -f "$(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/yknotch.fish"
 	rm -rf "$(DESTDIR)$(DATADIR)"
 
-test: yknotch
+test: detector-tests
+	./detector-tests
+
+detector-tests: tests/detector.m src/detector.m src/detector.h
+	$(CC) $(OBJCFLAGS) $(CFLAGS) -Isrc tests/detector.m src/detector.m -framework Foundation -o $@
+
+preview: yknotch
 	./yknotch preview confirm 3
 
 test-timeout: yknotch
 	./yknotch preview timeout 3
 
 clean:
-	rm -f yknotch
+	rm -f yknotch detector-tests

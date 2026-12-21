@@ -1,17 +1,20 @@
 # <img src="assets/yknotch.svg" width="32" height="32" align="absmiddle" alt=""> yknotch
 
-Never miss a YubiKey touch prompt again. A native macOS notch HUD that expands the instant your key needs a touch.
+Never miss a YubiKey touch prompt again. A native macOS notch HUD that expands when your key needs a touch.
 
 https://github.com/user-attachments/assets/12b47f1b-7177-48e7-9607-eaf8391101d7
 
 - **Notch-native:** Expands horizontally out of the MacBook notch with a pulsing Touch ID icon and 3 waving dots (falls back to a floating pill on non-notched / external displays).
-- **Instant feedback:** Morphs into a green checkmark on touch, or a red `×` on timeout, with subtle custom sound effects.
-- **Zero permissions:** Streams macOS's built-in `usbsmartcardreaderd` logs and plays audio via `AudioToolbox` — no Accessibility, Input Monitoring, Microphone, or Notification Center permissions required.
-- **Tiny:** Small Objective-C codebase (`Cocoa` + `QuartzCore` + `AudioToolbox` + `PCSC`), zero external dependencies.
+- **Touch feedback:** Shows a green checkmark on success or a red `×` on timeout or denial, with subtle custom sound effects.
+- **Zero permissions:** Uses macOS IOKit and the unified log — no Accessibility, Input Monitoring, Microphone, or Notification Center permissions required.
+- **Tiny:** Small Objective-C codebase (`Cocoa` + `QuartzCore` + `AudioToolbox` + `PCSC` + `IOKit`), zero external dependencies.
 
 ## Scope
 
-Requires **macOS 11 (Big Sur) or later**. Works with any CCID smartcard touch — **GPG / OpenPGP** (including `gpg-agent` SSH) and **PIV**. Does not cover FIDO2 / WebAuthn browser passkeys or OpenSSH `*-sk` keys (which use USB HID rather than `usbsmartcardreaderd`).
+Requires **macOS 11 (Big Sur) or later**.
+
+- **Smartcard (CCID)** — OpenPGP, including SSH via `gpg-agent`, and PIV.
+- **USB YubiKey (FIDO2)** — WebAuthn security keys and OpenSSH `*-sk` keys. Passkeys stored on the Mac are outside this scope.
 
 ## Install
 
@@ -98,7 +101,7 @@ Commands:
   run                          Listen for YubiKey touch prompts
   preview    [confirm|timeout] Preview the notch HUD animation (default confirm, 3s)
   status                       Check if yknotch is running
-  doctor                       Check daemon, smartcard, and log stream health
+  doctor                       Check daemon, smartcard, FIDO2, and log stream health
   completion <bash|zsh|fish>   Generate shell completion script
   version                      Print version and exit
   help       [command]         Print help and exit
@@ -112,7 +115,12 @@ Run 'yknotch <command> --help' for command options.
 
 ## How it works
 
-While a YubiKey waits for a CCID touch, macOS's `usbsmartcardreaderd` logs `"Time extension received"` every ~300–1000ms. `yknotch` streams those events and immediately distinguishes:
+**Smartcards.** A `Time extension received` message from `usbsmartcardreaderd` shows the prompt. yknotch infers a touch from a data response and a timeout from a two-byte status response or a receive timeout. If messages stop for 2.2 seconds, the HUD closes quietly.
 
-- `received ...` with `dwLength > 2` → touched (confirm animation + sound)
-- `received ...` with `dwLength: 2` (2-byte APDU error status) or receive timeout → timed out (`×` animation + sound)
+**FIDO2.** yknotch listens for user-presence requests on the YubiKey’s USB FIDO interface using IOKit. A response on the same key and channel triggers a checkmark on success, a red `×` on denial or timeout, or a quiet dismissal on cancellation. The checkmark reflects the key’s response. The website still has to verify it. yknotch sends no commands to the key and never stores or logs report contents.
+
+**Exclusive access.** Some clients, including libfido2, block other apps from receiving reports. For these clients, yknotch shows a prompt after one second of HID queue activity and dismisses quietly when the queue closes. Long device scans can trigger a false prompt.
+
+## Tests
+
+Run `nix flake check` or `make test` to replay synthetic FIDO reports and log events without a YubiKey or GUI. Use `./yknotch preview` and `./yknotch preview timeout` to check the animations manually.

@@ -1,11 +1,9 @@
-#import <Foundation/Foundation.h>
+#import "detector.h"
 #import <sys/types.h>
 
 @interface TouchMonitor : NSObject
 
-@property(copy, nonatomic) void (^onHeartbeat)(void);
-@property(copy, nonatomic) void (^onConfirm)(void);
-@property(copy, nonatomic) void (^onTimeout)(void);
+@property(copy, nonatomic) void (^onEvent)(TouchEvent event);
 @property(copy, nonatomic) void (^onExit)(void);
 
 - (BOOL)startWithError:(NSError **)error;

@@ -2,6 +2,9 @@
 
 #import "hud.h"
 
+#import <IOKit/IOKitLib.h>
+#import <IOKit/hid/IOHIDManager.h>
+#import <IOKit/hid/IOHIDUsageTables.h>
 #import <PCSC/winscard.h>
 #import <errno.h>
 #import <fcntl.h>
@@ -12,10 +15,41 @@
 #import <sys/file.h>
 #import <unistd.h>
 
-static NSString *const kLogProcessPredicate =
-    @"process == \"usbsmartcardreaderd\"";
+static NSString *const kLogPredicate =
+    @"(process == \"usbsmartcardreaderd\" AND ("
+    @"eventMessage == \"Time extension received\" OR "
+    @"eventMessage BEGINSWITH \"received \" OR "
+    @"eventMessage BEGINSWITH \"Reached 'Receive message' timeout\")) OR "
+    @"(processImagePath == \"/kernel\" AND senderImagePath ENDSWITH \"IOHIDFamily\" AND ("
+    @"eventMessage BEGINSWITH \"AppleUserUSBHostHIDDevice:\" AND "
+    @"(eventMessage CONTAINS \" open by \" OR eventMessage CONTAINS \" close by \") OR "
+    @"eventMessage BEGINSWITH \"IOHIDLibUserClient:\" AND "
+    @"(eventMessage ENDSWITH \" startQueue\" OR eventMessage ENDSWITH \" stopQueue\")))";
 
-static NSTask *CreateLogStreamTask(NSString *predicate, id standardOutput) {
+static NSDictionary *YubiKeyFIDOProperties(void) {
+  return @{
+    @kIOHIDTransportKey : @"USB",
+    @kIOHIDVendorIDKey : @0x1050,
+    @kIOHIDPrimaryUsagePageKey : @(kHIDPage_FIDO),
+    @kIOHIDPrimaryUsageKey : @(kHIDUsage_FIDO_U2FDevice),
+  };
+}
+
+static BOOL MatchesYubiKeyFIDO(CFMutableDictionaryRef match CF_CONSUMED) {
+  if (!match) {
+    return NO;
+  }
+  CFDictionarySetValue(match, CFSTR(kIOPropertyMatchKey),
+                       (__bridge CFDictionaryRef)YubiKeyFIDOProperties());
+  io_service_t device = IOServiceGetMatchingService(MACH_PORT_NULL, match);
+  if (!device) {
+    return NO;
+  }
+  IOObjectRelease(device);
+  return YES;
+}
+
+static NSTask *CreateLogStreamTask(id standardOutput) {
   NSTask *task = [[NSTask alloc] init];
   task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/log"];
   task.arguments = @[
@@ -25,7 +59,7 @@ static NSTask *CreateLogStreamTask(NSString *predicate, id standardOutput) {
     @"--style",
     @"ndjson",
     @"--predicate",
-    predicate,
+    kLogPredicate,
   ];
   task.standardOutput = standardOutput;
   task.standardError = [NSFileHandle fileHandleWithNullDevice];
@@ -34,49 +68,104 @@ static NSTask *CreateLogStreamTask(NSString *predicate, id standardOutput) {
 
 @interface TouchMonitor ()
 @property(strong, nonatomic) NSTask *logTask;
+@property(strong, nonatomic) TouchDetector *detector;
+@property(strong, nonatomic) NSTimer *timer;
 @property(assign, nonatomic) BOOL stopped;
+- (void)deliverEvent:(TouchEvent)event;
 @end
 
-@implementation TouchMonitor
+static void FIDOReport(void *context, IOReturn result, void *sender,
+                       IOHIDReportType type, uint32_t reportID, uint8_t *report,
+                       CFIndex length) {
+  TouchMonitor *monitor = (__bridge TouchMonitor *)context;
+  if (monitor.stopped || result != kIOReturnSuccess ||
+      type != kIOHIDReportTypeInput || reportID != 0 || !report) {
+    return;
+  }
+  NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+  TouchEvent event = [monitor.detector updateWithReport:report
+                                                length:length
+                                                device:(uintptr_t)sender
+                                                atTime:now];
+  [monitor deliverEvent:event];
+}
+
+static void FIDORemoved(void *context, IOReturn result, void *sender,
+                        IOHIDDeviceRef device) {
+  (void)result;
+  (void)sender;
+  TouchMonitor *monitor = (__bridge TouchMonitor *)context;
+  if (!monitor.stopped) {
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    TouchEvent event = [monitor.detector removeDevice:(uintptr_t)device
+                                              atTime:now];
+    [monitor deliverEvent:event];
+  }
+}
+
+@implementation TouchMonitor {
+  IOHIDManagerRef _hidManager;
+}
 
 - (void)handleLogMessage:(NSString *)message {
-  if ([message isEqualToString:@"Time extension received"]) {
-    if (self.onHeartbeat) {
-      self.onHeartbeat();
-    }
-  } else if ([message hasPrefix:@"received "]) {
-    // OpenPGP error APDU (e.g. 69 85 touch timeout) has only 2 status bytes
-    BOOL isErrorOnly = [message containsString:@"dwLength: 2 "];
-    if (isErrorOnly) {
-      if (self.onTimeout) {
-        self.onTimeout();
-      }
-    } else if (self.onConfirm) {
-      self.onConfirm();
-    }
-  } else if ([message hasPrefix:@"Reached 'Receive message' timeout"]) {
-    if (self.onTimeout) {
-      self.onTimeout();
-    }
+  NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+  [self deliverEvent:[self.detector updateWithMessage:message atTime:now]];
+}
+
+- (void)deliverEvent:(TouchEvent)event {
+  if (event != TouchEventNone && self.onEvent) {
+    self.onEvent(event);
+  }
+
+  [self.timer invalidate];
+  self.timer = nil;
+  if (self.detector.nextDeadline != DBL_MAX) {
+    __weak TouchMonitor *weakSelf = self;
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    self.timer = [NSTimer
+        scheduledTimerWithTimeInterval:self.detector.nextDeadline - now
+                               repeats:NO
+                                 block:^(NSTimer *timer) {
+                                   (void)timer;
+                                   [weakSelf handleLogMessage:nil];
+                                 }];
+  }
+}
+
+- (void)startFIDO {
+  _hidManager = IOHIDManagerCreate(kCFAllocatorDefault, kIOHIDOptionsTypeNone);
+  if (!_hidManager) {
+    fprintf(stderr, "yknotch: could not create FIDO HID manager\n");
+    return;
+  }
+  IOHIDManagerSetDeviceMatching(_hidManager,
+                               (__bridge CFDictionaryRef)YubiKeyFIDOProperties());
+  IOHIDManagerRegisterInputReportCallback(_hidManager, FIDOReport,
+                                         (__bridge void *)self);
+  IOHIDManagerRegisterDeviceRemovalCallback(_hidManager, FIDORemoved,
+                                           (__bridge void *)self);
+  IOHIDManagerScheduleWithRunLoop(_hidManager, CFRunLoopGetMain(),
+                                 kCFRunLoopDefaultMode);
+  IOReturn result = IOHIDManagerOpen(_hidManager, kIOHIDOptionsTypeNone);
+  if (result != kIOReturnSuccess) {
+    fprintf(stderr, "yknotch: could not open all FIDO devices (0x%x)\n", result);
   }
 }
 
 - (BOOL)startWithError:(NSError **)error {
+  self.detector = [[TouchDetector alloc]
+      initWithFIDOCheck:^BOOL(uint64_t deviceID) {
+        return MatchesYubiKeyFIDO(IORegistryEntryIDMatching(deviceID));
+      }];
   NSPipe *pipe = [NSPipe pipe];
-  NSString *predicate = [NSString
-      stringWithFormat:
-          @"%@ AND ("
-          @"eventMessage == \"Time extension received\" OR "
-          @"eventMessage BEGINSWITH \"received \" OR "
-          @"eventMessage BEGINSWITH \"Reached 'Receive message' timeout\")",
-          kLogProcessPredicate];
-  self.logTask = CreateLogStreamTask(predicate, pipe);
+  self.logTask = CreateLogStreamTask(pipe);
 
   if (![self.logTask launchAndReturnError:error]) {
     self.logTask = nil;
     return NO;
   }
 
+  [self startFIDO];
   int fd = dup(pipe.fileHandleForReading.fileDescriptor);
   [pipe.fileHandleForReading closeFile];
 
@@ -133,6 +222,14 @@ static NSTask *CreateLogStreamTask(NSString *predicate, id standardOutput) {
 
 - (void)stop {
   self.stopped = YES;
+  [self.timer invalidate];
+  if (_hidManager) {
+    IOHIDManagerUnscheduleFromRunLoop(_hidManager, CFRunLoopGetMain(),
+                                     kCFRunLoopDefaultMode);
+    IOHIDManagerClose(_hidManager, kIOHIDOptionsTypeNone);
+    CFRelease(_hidManager);
+    _hidManager = NULL;
+  }
   if (self.logTask.isRunning) {
     [self.logTask terminate];
   }
@@ -277,26 +374,27 @@ int RunDoctor(BOOL useColor) {
           printf("%s smartcard: %s\n", ok,
                  [names componentsJoinedByString:@", "].UTF8String);
         } else {
-          printf(
-              "%s smartcard: no CCID reader detected (plug in your YubiKey)\n",
-              warn);
+          printf("%s smartcard: no CCID reader detected\n", warn);
         }
       } else {
-        printf(
-            "%s smartcard: no CCID reader detected (plug in your YubiKey)\n",
-            warn);
+        printf("%s smartcard: no CCID reader detected\n", warn);
       }
       free(readers);
     } else {
-      printf("%s smartcard: no CCID reader detected (plug in your YubiKey)\n",
-             warn);
+      printf("%s smartcard: no CCID reader detected\n", warn);
     }
     SCardReleaseContext(scCtx);
   }
 
-  // 3. Log stream
-  NSTask *task = CreateLogStreamTask(kLogProcessPredicate,
-                                     [NSFileHandle fileHandleWithNullDevice]);
+  // 3. USB FIDO interface
+  if (MatchesYubiKeyFIDO(IOServiceMatching(kIOHIDDeviceKey))) {
+    printf("%s FIDO2: Yubico USB interface detected\n", ok);
+  } else {
+    printf("%s FIDO2: no Yubico USB interface detected\n", warn);
+  }
+
+  // 4. Log stream
+  NSTask *task = CreateLogStreamTask([NSFileHandle fileHandleWithNullDevice]);
   NSError *err = nil;
   if (![task launchAndReturnError:&err]) {
     printf("%s log stream: failed to launch /usr/bin/log (%s)\n", fail,
@@ -315,7 +413,7 @@ int RunDoctor(BOOL useColor) {
     }
   }
 
-  // 4. Sounds
+  // 5. Sounds
   if (AllSoundsAvailable()) {
     printf("%s sounds: found\n", ok);
   } else {

@@ -8,7 +8,6 @@
 const CGFloat kEarRadius = 6.0;
 const CGFloat kBottomRadius = 11.0;
 
-static const NSTimeInterval kFallbackHideDelay = 2.2;
 static const NSTimeInterval kShowDuration = 0.24;
 static const NSTimeInterval kConfirmDuration = 0.52;
 static const NSTimeInterval kTimeoutDuration = 0.65;
@@ -155,7 +154,6 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
 @property(strong, nonatomic) NSTextField *pillLabel;
 @property(strong, nonatomic) NSStackView *pillStack;
 
-@property(strong, nonatomic) NSTimer *hideTimer;
 @property(assign, nonatomic) BOOL usingNotchMode;
 @property(assign, nonatomic) CGFloat currentNotchWidth;
 @property(assign, nonatomic) CGFloat currentNotchHeight;
@@ -844,9 +842,6 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
     return;
   }
 
-  [self.hideTimer invalidate];
-  self.hideTimer = nil;
-
   NSUInteger token = ++self.animationToken;
   if (mode == HUDDismissQuiet) {
     [self stopAnimations];
@@ -864,19 +859,6 @@ CGPathRef CreateNotchPath(CGFloat width, CGFloat height, CGFloat xOffset,
       dispatch_get_main_queue(), ^{
         [self collapseWithToken:token completion:completion];
       });
-}
-
-- (void)heartbeat {
-  [self.hideTimer invalidate];
-  [self show];
-  self.hideTimer =
-      [NSTimer scheduledTimerWithTimeInterval:kFallbackHideDelay
-                                      repeats:NO
-                                        block:^(NSTimer *t) {
-                                          (void)t;
-                                          [self dismissWithMode:HUDDismissQuiet
-                                                     completion:nil];
-                                        }];
 }
 
 @end

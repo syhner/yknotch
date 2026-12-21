@@ -28,6 +28,8 @@
           pname = "yknotch";
           version = pkgs.lib.trim (builtins.readFile ./VERSION);
           src = self;
+          doCheck = true;
+          checkTarget = "test";
 
           makeFlags = [
             "PREFIX=${placeholder "out"}"
@@ -110,6 +112,8 @@
           inherit yknotch;
         }
       );
+
+      checks = forAllSystems ({ system, ... }: { inherit (self.packages.${system}) yknotch; });
 
       overlays.default = _final: prev: {
         yknotch = mkPackage prev;

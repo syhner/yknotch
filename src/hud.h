@@ -35,7 +35,6 @@ BOOL AllSoundsAvailable(void);
 - (void)showInNotchWithWidth:(CGFloat)notchWidth
                       height:(CGFloat)notchHeight
                       origin:(NSPoint)origin;
-- (void)heartbeat;
 - (void)dismissWithMode:(HUDDismissMode)mode
              completion:(void (^)(void))completion;
 
