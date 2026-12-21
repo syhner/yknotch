@@ -13,6 +13,16 @@ class Yknotch < Formula
     system "make", "install", "PREFIX=#{prefix}", "VERSION=#{version}"
   end
 
+  def caveats
+    <<~EOS
+      To start yknotch at login:
+        brew services start yknotch
+
+      Preview the notch HUD animation:
+        yknotch preview
+    EOS
+  end
+
   service do
     run [opt_bin/"yknotch", "run"]
     keep_alive true
