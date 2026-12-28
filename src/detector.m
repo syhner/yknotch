@@ -1,9 +1,14 @@
 #import "detector.h"
 
 enum {
+  CTAPHIDInit = 0x86,
   CTAPHIDKeepalive = 0xbb,
   CTAPHIDCBOR = 0x90,
   CTAPHIDError = 0xbf,
+};
+
+enum {
+  CTAP2ErrNoCredentials = 0x2e,
 };
 
 static const NSTimeInterval kHeartbeatSilence = 2.2;
@@ -15,6 +20,7 @@ static const NSTimeInterval kFIDOStaleAfter = 120.0;
   NSMutableDictionary<NSNumber *, NSNumber *> *_seizedDevices;
   // Keyed by (device, CTAPHID channel). Never retain the input report.
   NSMutableDictionary<NSArray<NSNumber *> *, NSNumber *> *_reportDeadlines;
+  NSMutableDictionary<NSArray<NSNumber *> *, NSNumber *> *_noCredentialChannels;
   NSTimeInterval _cardDeadline;
   BOOL _waiting;
 }
@@ -24,9 +30,23 @@ static const NSTimeInterval kFIDOStaleAfter = 120.0;
   if (self) {
     _seizedDevices = [NSMutableDictionary dictionary];
     _reportDeadlines = [NSMutableDictionary dictionary];
+    _noCredentialChannels = [NSMutableDictionary dictionary];
     _nextDeadline = DBL_MAX;
   }
   return self;
+}
+
+- (BOOL)isNoCredentialChannel:(NSArray<NSNumber *> *)key
+                       atTime:(NSTimeInterval)now {
+  NSNumber *recorded = _noCredentialChannels[key];
+  if (!recorded) {
+    return NO;
+  }
+  if (now >= recorded.doubleValue + kFIDOStaleAfter) {
+    [_noCredentialChannels removeObjectForKey:key];
+    return NO;
+  }
+  return YES;
 }
 
 - (TouchEvent)refreshAtTime:(NSTimeInterval)now ending:(TouchEvent)end {
@@ -102,14 +122,21 @@ static const NSTimeInterval kFIDOStaleAfter = 120.0;
     return TouchEventNone;
   }
   uint8_t command = report[4];
+  unsigned size = (report[5] << 8) | report[6];
+  uint32_t channel;
+  memcpy(&channel, report, sizeof(channel));
+  // CTAPHID_INIT allocates a fresh channel on the broadcast CID.
+  if (command == CTAPHIDInit && channel == UINT32_MAX && size >= 17) {
+    uint32_t allocated;
+    memcpy(&allocated, report + 15, sizeof(allocated));
+    [_noCredentialChannels removeObjectForKey:@[ @(device), @(allocated) ]];
+    return TouchEventNone;
+  }
   // Ignore continuation frames and unrelated commands.
   if (command != CTAPHIDKeepalive && command != CTAPHIDCBOR &&
       command != CTAPHIDError) {
     return TouchEventNone;
   }
-  unsigned size = (report[5] << 8) | report[6];
-  uint32_t channel;
-  memcpy(&channel, report, sizeof(channel));
   if (!size || !channel || channel == UINT32_MAX) {
     return TouchEventNone;
   }
@@ -118,26 +145,45 @@ static const NSTimeInterval kFIDOStaleAfter = 120.0;
   uint8_t status = report[7];
   TouchEvent end = TouchEventDismiss;
   if (command == CTAPHIDKeepalive && size == 1) {
+    if ([self isNoCredentialChannel:key atTime:now]) {
+      return TouchEventNone;
+    }
     // PROCESSING can extend a wait but only UP_NEEDED can start one.
     if (status == 0x02 || (pending && status == 0x01)) {
       _reportDeadlines[key] = @(now + kHeartbeatSilence);
     }
-  } else if (pending && command == CTAPHIDCBOR) {
-    [_reportDeadlines removeObjectForKey:key];
-    switch (status) {
-    case 0x00: // OK
-      end = TouchEventConfirm;
-      break;
-    case 0x27: // OPERATION_DENIED (including WebAuthn touch timeout)
-    case 0x2f: // USER_ACTION_TIMEOUT
-    case 0x3a: // ACTION_TIMEOUT
-      end = TouchEventTimeout;
-      break;
-    default: // KEEPALIVE_CANCEL (0x2d) and unknown outcomes
-      break;
+  } else if (command == CTAPHIDCBOR) {
+    if (pending) {
+      [_reportDeadlines removeObjectForKey:key];
+      [_noCredentialChannels removeObjectForKey:key];
+      switch (status) {
+      case 0x00: // OK
+        end = TouchEventConfirm;
+        break;
+      case 0x27: // OPERATION_DENIED (including WebAuthn touch timeout)
+      case 0x2f: // USER_ACTION_TIMEOUT
+      case 0x3a: // ACTION_TIMEOUT
+        end = TouchEventTimeout;
+        break;
+      default: // KEEPALIVE_CANCEL (0x2d) and unknown outcomes
+        break;
+      }
+    } else if (size == 1 && status == CTAP2ErrNoCredentials) {
+      // Chromium follows a failed silent preflight with a dummy touch request.
+      for (NSArray<NSNumber *> *staleKey in _noCredentialChannels.allKeys) {
+        if (now >= _noCredentialChannels[staleKey].doubleValue + kFIDOStaleAfter) {
+          [_noCredentialChannels removeObjectForKey:staleKey];
+        }
+      }
+      _noCredentialChannels[key] = @(now);
+    } else {
+      [_noCredentialChannels removeObjectForKey:key];
     }
-  } else if (pending && command == CTAPHIDError && size == 1) {
-    [_reportDeadlines removeObjectForKey:key];
+  } else if (command == CTAPHIDError && size == 1) {
+    [_noCredentialChannels removeObjectForKey:key];
+    if (pending) {
+      [_reportDeadlines removeObjectForKey:key];
+    }
   }
   return [self refreshAtTime:now ending:end];
 }
@@ -146,6 +192,11 @@ static const NSTimeInterval kFIDOStaleAfter = 120.0;
   for (NSArray<NSNumber *> *key in _reportDeadlines.allKeys) {
     if (key.firstObject.unsignedLongLongValue == device) {
       [_reportDeadlines removeObjectForKey:key];
+    }
+  }
+  for (NSArray<NSNumber *> *key in _noCredentialChannels.allKeys) {
+    if (key.firstObject.unsignedLongLongValue == device) {
+      [_noCredentialChannels removeObjectForKey:key];
     }
   }
   [_seizedDevices removeObjectForKey:@(device)];

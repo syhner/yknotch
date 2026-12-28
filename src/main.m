@@ -21,6 +21,7 @@ static const double kMaxPreviewSeconds = 86400.0;
 @property(strong, nonatomic) TouchMonitor *monitor;
 @property(strong, nonatomic) NSArray *signalSources;
 @property(assign, nonatomic) int lockFd;
+@property(assign, nonatomic) BOOL enableWebAuthn;
 @property(assign, nonatomic) BOOL previewMode;
 @property(assign, nonatomic) BOOL previewTimeout;
 @property(assign, nonatomic) NSTimeInterval previewDuration;
@@ -64,6 +65,7 @@ static const double kMaxPreviewSeconds = 86400.0;
   }
 
   self.monitor = [[TouchMonitor alloc] init];
+  self.monitor.webAuthn = self.enableWebAuthn;
   YubiKeyTouchHUD *hud = self.hud;
   self.monitor.onEvent = ^(TouchEvent event) {
     switch (event) {
@@ -244,6 +246,8 @@ int main(int argc, const char *argv[]) {
       for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "--silent") == 0) {
           delegate.hud.silent = YES;
+        } else if (strcmp(argv[i], "--webauthn") == 0) {
+          delegate.enableWebAuthn = YES;
         } else {
           return UsageError("yknotch run", "yknotch run: unknown option: %s",
                             argv[i]);

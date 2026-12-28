@@ -14,6 +14,7 @@ static const OptionSpec kGlobalOptions[] = {
 
 static const OptionSpec kRunOptions[] = {
     {NULL, "--silent", "Disable sound effects"},
+    {NULL, "--webauthn", "Detect browser WebAuthn FIDO2 prompts"},
 };
 
 static const OptionSpec kPreviewOptions[] = {

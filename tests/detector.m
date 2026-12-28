@@ -165,6 +165,57 @@ static void TestConcurrentWaits(void) {
   CHECK(Report(d, 3, 1, 1, 0x90, 0) == TouchEventConfirm);
 }
 
+static TouchEvent InitChannel(TouchDetector *d, double now, uintptr_t device,
+                              uint8_t channel) {
+  uint8_t frame[64] = {0xff, 0xff, 0xff, 0xff, 0x86, 0, 17};
+  frame[18] = channel;
+  return [d updateWithReport:frame length:sizeof(frame) device:device atTime:now];
+}
+
+static void TestDummyTouchAfterNoCredentials(void) {
+  TouchDetector *d = NewDetector();
+  // Failed silent preflight (CTAP2_ERR_NO_CREDENTIALS) suppresses the dummy
+  // GetTouch keepalives that Chromium sends immediately afterward.
+  CHECK(Report(d, 0.01, 1, 7, 0x90, 0x00) == TouchEventNone);
+  CHECK(Report(d, 0.02, 1, 7, 0x90, 0x2e) == TouchEventNone);
+  CHECK(Report(d, 0.05, 1, 7, 0xbb, 0x02) == TouchEventNone);
+  CHECK(Report(d, 0.15, 1, 7, 0xbb, 0x02) == TouchEventNone);
+  CHECK(d.nextDeadline == DBL_MAX);
+  // Cancel clears the suppressed state for future requests on the channel.
+  CHECK(Report(d, 0.25, 1, 7, 0x90, 0x2d) == TouchEventNone);
+  CHECK(Report(d, 0.30, 1, 7, 0xbb, 0x02) == TouchEventPrompt);
+  CHECK(Report(d, 0.40, 1, 7, 0x90, 0x00) == TouchEventConfirm);
+
+  // A successful preflight after an earlier miss restores normal prompting.
+  CHECK(Report(d, 1.00, 1, 8, 0x90, 0x2e) == TouchEventNone);
+  CHECK(Report(d, 1.01, 1, 8, 0x90, 0x00) == TouchEventNone);
+  CHECK(Report(d, 1.02, 1, 8, 0xbb, 0x02) == TouchEventPrompt);
+  CHECK(Report(d, 1.10, 1, 8, 0x90, 0x00) == TouchEventConfirm);
+
+  // CTAPHID_INIT reusing a channel, CTAPHID_ERROR, and device removal all clear
+  // the suppressed channel state.
+  CHECK(Report(d, 2.00, 1, 9, 0x90, 0x2e) == TouchEventNone);
+  CHECK(InitChannel(d, 2.01, 1, 9) == TouchEventNone);
+  CHECK(Report(d, 2.02, 1, 9, 0xbb, 0x02) == TouchEventPrompt);
+  CHECK(Report(d, 2.03, 1, 9, 0x90, 0x2d) == TouchEventDismiss);
+
+  CHECK(Report(d, 3.00, 1, 9, 0x90, 0x2e) == TouchEventNone);
+  CHECK(Report(d, 3.01, 1, 9, 0xbf, 0x01) == TouchEventNone);
+  CHECK(Report(d, 3.02, 1, 9, 0xbb, 0x02) == TouchEventPrompt);
+  CHECK(Report(d, 3.03, 1, 9, 0x90, 0x2d) == TouchEventDismiss);
+
+  CHECK(Report(d, 4.00, 1, 9, 0x90, 0x2e) == TouchEventNone);
+  CHECK([d removeDevice:1 atTime:4.01] == TouchEventNone);
+  CHECK(Report(d, 4.02, 1, 9, 0xbb, 0x02) == TouchEventPrompt);
+  CHECK(Report(d, 4.03, 1, 9, 0x90, 0x2d) == TouchEventDismiss);
+
+  // Suppressed state expires after the stale window if a client disappears
+  // without sending another CBOR response.
+  CHECK(Report(d, 5.00, 1, 10, 0x90, 0x2e) == TouchEventNone);
+  CHECK(Report(d, 125.00, 1, 10, 0xbb, 0x02) == TouchEventPrompt);
+  CHECK(Report(d, 125.10, 1, 10, 0x90, 0x00) == TouchEventConfirm);
+}
+
 int main(void) {
   @autoreleasepool {
     TestCard();
@@ -176,6 +227,7 @@ int main(void) {
     TestFIDOOutcomes();
     TestReportFiltering();
     TestConcurrentWaits();
+    TestDummyTouchAfterNoCredentials();
     puts("Detector tests passed");
   }
   return 0;

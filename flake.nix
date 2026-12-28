@@ -60,7 +60,8 @@
               (lib.getExe cfg.package)
               "run"
             ]
-            ++ lib.optional cfg.silent "--silent";
+            ++ lib.optional cfg.silent "--silent"
+            ++ lib.optional cfg.webauthn "--webauthn";
             KeepAlive = true;
             RunAtLoad = true;
             ProcessType = "Interactive";
@@ -81,6 +82,12 @@
               type = lib.types.bool;
               default = false;
               description = "Disable sound effects.";
+            };
+
+            webauthn = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "Detect browser WebAuthn FIDO2 touch prompts.";
             };
           };
 

@@ -21,7 +21,7 @@ https://github.com/user-attachments/assets/12b47f1b-7177-48e7-9607-eaf8391101d7
 Requires **macOS 11 (Big Sur) or later**.
 
 - **Smartcard (CCID)** — OpenPGP, including SSH via `gpg-agent`, and PIV.
-- **USB YubiKey (FIDO2)** — WebAuthn security keys and OpenSSH `*-sk` keys. Passkeys stored on the Mac are outside this scope.
+- **USB YubiKey (FIDO2)** — OpenSSH `*-sk` keys (`libfido2`) by default, and browser WebAuthn security keys with `--webauthn`. Passkeys stored on the Mac are outside this scope.
 
 ## Install
 
@@ -46,6 +46,7 @@ imports = [
 services.yknotch = {
   enable = true;
   # silent = true;
+  # webauthn = true;
 };
 ```
 
@@ -124,7 +125,7 @@ Run 'yknotch <command> --help' for command options.
 
 **Smartcards.** A `Time extension received` message from `usbsmartcardreaderd` shows the prompt. yknotch infers a touch from a data response and a timeout from a two-byte status response or a receive timeout. If messages stop for 2.2 seconds, the HUD closes quietly.
 
-**FIDO2.** yknotch listens for user-presence requests on the YubiKey’s USB FIDO interface using IOKit. A response on the same key and channel triggers a checkmark on success, a red `×` on denial or timeout, or a quiet dismissal on cancellation. The checkmark reflects the key’s response. The website still has to verify it. yknotch sends no commands to the key and never stores or logs report contents.
+**FIDO2 (WebAuthn).** Off by default because Chromium browsers blink plugged-in USB security keys even during macOS Touch ID passkey prompts. Pass `--webauthn` (or set `services.yknotch.webauthn = true`) to listen for user-presence requests on the YubiKey’s USB FIDO interface using IOKit. A response on the same key and channel triggers a checkmark on success, a red `×` on denial or timeout, or a quiet dismissal on cancellation, and dummy touches after `CTAP2_ERR_NO_CREDENTIALS` are ignored. The checkmark reflects the key’s response; the website still has to verify it. yknotch sends no commands to the key and never stores or logs report contents.
 
 **Exclusive access.** Some clients, including libfido2, block other apps from receiving reports. For these clients, yknotch shows a prompt after one second of exclusive access and dismisses quietly when the device is released. Long device scans can trigger a false prompt.
 

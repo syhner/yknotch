@@ -259,8 +259,10 @@ static void FIDORemoved(void *context, IOReturn result, void *sender,
       _hidManager, (__bridge CFDictionaryRef)YubiKeyFIDOProperties());
   IOHIDManagerRegisterDeviceMatchingCallback(_hidManager, FIDOMatched,
                                              (__bridge void *)self);
-  IOHIDManagerRegisterInputReportCallback(_hidManager, FIDOReport,
-                                          (__bridge void *)self);
+  if (self.webAuthn) {
+    IOHIDManagerRegisterInputReportCallback(_hidManager, FIDOReport,
+                                            (__bridge void *)self);
+  }
   IOHIDManagerRegisterDeviceRemovalCallback(_hidManager, FIDORemoved,
                                             (__bridge void *)self);
   IOHIDManagerScheduleWithRunLoop(_hidManager, CFRunLoopGetMain(),

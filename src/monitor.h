@@ -3,6 +3,7 @@
 
 @interface TouchMonitor : NSObject
 
+@property(assign, nonatomic) BOOL webAuthn;
 @property(copy, nonatomic) void (^onEvent)(TouchEvent event);
 @property(copy, nonatomic) void (^onExit)(void);
 
