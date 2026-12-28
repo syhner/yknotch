@@ -126,7 +126,7 @@ Run 'yknotch <command> --help' for command options.
 
 **FIDO2.** yknotch listens for user-presence requests on the YubiKey’s USB FIDO interface using IOKit. A response on the same key and channel triggers a checkmark on success, a red `×` on denial or timeout, or a quiet dismissal on cancellation. The checkmark reflects the key’s response. The website still has to verify it. yknotch sends no commands to the key and never stores or logs report contents.
 
-**Exclusive access.** Some clients, including libfido2, block other apps from receiving reports. For these clients, yknotch shows a prompt after one second of HID queue activity and dismisses quietly when the queue closes. Long device scans can trigger a false prompt.
+**Exclusive access.** Some clients, including libfido2, block other apps from receiving reports. For these clients, yknotch shows a prompt after one second of exclusive access and dismisses quietly when the device is released. Long device scans can trigger a false prompt.
 
 ## Tests
 

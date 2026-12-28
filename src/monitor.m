@@ -3,6 +3,7 @@
 #import "hud.h"
 
 #import <IOKit/IOKitLib.h>
+#import <IOKit/IOMessage.h>
 #import <IOKit/hid/IOHIDManager.h>
 #import <IOKit/hid/IOHIDUsageTables.h>
 #import <PCSC/winscard.h>
@@ -15,16 +16,11 @@
 #import <sys/file.h>
 #import <unistd.h>
 
-static NSString *const kLogPredicate =
-    @"(process == \"usbsmartcardreaderd\" AND ("
+static NSString *const kCCIDLogPredicate =
+    @"process == \"usbsmartcardreaderd\" AND ("
     @"eventMessage == \"Time extension received\" OR "
     @"eventMessage BEGINSWITH \"received \" OR "
-    @"eventMessage BEGINSWITH \"Reached 'Receive message' timeout\")) OR "
-    @"(processImagePath == \"/kernel\" AND senderImagePath ENDSWITH \"IOHIDFamily\" AND ("
-    @"eventMessage BEGINSWITH \"AppleUserUSBHostHIDDevice:\" AND "
-    @"(eventMessage CONTAINS \" open by \" OR eventMessage CONTAINS \" close by \") OR "
-    @"eventMessage BEGINSWITH \"IOHIDLibUserClient:\" AND "
-    @"(eventMessage ENDSWITH \" startQueue\" OR eventMessage ENDSWITH \" stopQueue\")))";
+    @"eventMessage BEGINSWITH \"Reached 'Receive message' timeout\")";
 
 static NSDictionary *YubiKeyFIDOProperties(void) {
   return @{
@@ -54,12 +50,16 @@ static NSTask *CreateLogStreamTask(id standardOutput) {
   task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/log"];
   task.arguments = @[
     @"stream",
+    @"--process",
+    @"usbsmartcardreaderd",
     @"--level",
     @"debug",
+    @"--type",
+    @"log",
     @"--style",
     @"ndjson",
     @"--predicate",
-    kLogPredicate,
+    kCCIDLogPredicate,
   ];
   task.standardOutput = standardOutput;
   task.standardError = [NSFileHandle fileHandleWithNullDevice];
@@ -72,7 +72,48 @@ static NSTask *CreateLogStreamTask(id standardOutput) {
 @property(strong, nonatomic) NSTimer *timer;
 @property(assign, nonatomic) BOOL stopped;
 - (void)deliverEvent:(TouchEvent)event;
+- (void)addInterestForDevice:(IOHIDDeviceRef)device;
+- (void)removeInterestForDevice:(IOHIDDeviceRef)device;
+- (void)handleFIDOSeize:(BOOL)seized registryID:(uint64_t)registryID;
 @end
+
+static void FIDOInterest(void *refcon, io_service_t service,
+                         uint32_t messageType, void *messageArgument) {
+  TouchMonitor *monitor = (__bridge TouchMonitor *)refcon;
+  if (monitor.stopped) {
+    return;
+  }
+  // Only exclusive opens prevent us from receiving reports. Shared opens are
+  // handled natively via FIDOReport.
+  uintptr_t options = (uintptr_t)messageArgument;
+  if (!(options & kIOHIDOptionsTypeSeizeDevice)) {
+    return;
+  }
+  BOOL seized;
+  if (messageType == kIOMessageServiceIsRequestingClose) {
+    seized = YES;
+  } else if (messageType == kIOMessageServiceWasClosed) {
+    seized = NO;
+  } else {
+    return;
+  }
+  uint64_t registryID = 0;
+  if (IORegistryEntryGetRegistryEntryID(service, &registryID) != KERN_SUCCESS ||
+      registryID == 0) {
+    return;
+  }
+  [monitor handleFIDOSeize:seized registryID:registryID];
+}
+
+static void FIDOMatched(void *context, IOReturn result, void *sender,
+                        IOHIDDeviceRef device) {
+  (void)result;
+  (void)sender;
+  TouchMonitor *monitor = (__bridge TouchMonitor *)context;
+  if (!monitor.stopped) {
+    [monitor addInterestForDevice:device];
+  }
+}
 
 static void FIDOReport(void *context, IOReturn result, void *sender,
                        IOHIDReportType type, uint32_t reportID, uint8_t *report,
@@ -96,6 +137,7 @@ static void FIDORemoved(void *context, IOReturn result, void *sender,
   (void)sender;
   TouchMonitor *monitor = (__bridge TouchMonitor *)context;
   if (!monitor.stopped) {
+    [monitor removeInterestForDevice:device];
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
     TouchEvent event = [monitor.detector removeDevice:(uintptr_t)device
                                               atTime:now];
@@ -105,6 +147,10 @@ static void FIDORemoved(void *context, IOReturn result, void *sender,
 
 @implementation TouchMonitor {
   IOHIDManagerRef _hidManager;
+  IONotificationPortRef _interestPort;
+  NSMutableDictionary<NSNumber *, NSNumber *> *_interestNotifications;
+  NSMutableDictionary<NSNumber *, NSNumber *> *_deviceRegistryIDs;
+  NSMutableDictionary<NSNumber *, NSNumber *> *_devicesByRegistryID;
 }
 
 - (void)handleLogMessage:(NSString *)message {
@@ -122,41 +168,112 @@ static void FIDORemoved(void *context, IOReturn result, void *sender,
   if (self.detector.nextDeadline != DBL_MAX) {
     __weak TouchMonitor *weakSelf = self;
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-    self.timer = [NSTimer
-        scheduledTimerWithTimeInterval:self.detector.nextDeadline - now
-                               repeats:NO
-                                 block:^(NSTimer *timer) {
-                                   (void)timer;
-                                   [weakSelf handleLogMessage:nil];
-                                 }];
+    NSTimeInterval delay = MAX(0.0, self.detector.nextDeadline - now);
+    self.timer = [NSTimer scheduledTimerWithTimeInterval:delay
+                                                 repeats:NO
+                                                   block:^(NSTimer *timer) {
+                                                     (void)timer;
+                                                     [weakSelf
+                                                         handleLogMessage:nil];
+                                                   }];
   }
 }
 
+- (void)addInterestForDevice:(IOHIDDeviceRef)device {
+  if (!_interestPort) {
+    return;
+  }
+  NSNumber *deviceKey = @((uintptr_t)device);
+  if (_interestNotifications[deviceKey]) {
+    return;
+  }
+  io_service_t service = IOHIDDeviceGetService(device);
+  if (!service) {
+    return;
+  }
+  uint64_t registryID = 0;
+  if (IORegistryEntryGetRegistryEntryID(service, &registryID) != KERN_SUCCESS ||
+      registryID == 0) {
+    return;
+  }
+  io_object_t notification = MACH_PORT_NULL;
+  kern_return_t kr = IOServiceAddInterestNotification(
+      _interestPort, service, kIOGeneralInterest, FIDOInterest,
+      (__bridge void *)self, &notification);
+  if (kr != KERN_SUCCESS) {
+    fprintf(stderr, "yknotch: could not observe FIDO seize events (0x%x)\n",
+            kr);
+    return;
+  }
+  _interestNotifications[deviceKey] = @(notification);
+  _deviceRegistryIDs[deviceKey] = @(registryID);
+  _devicesByRegistryID[@(registryID)] = deviceKey;
+}
+
+- (void)removeInterestForDevice:(IOHIDDeviceRef)device {
+  NSNumber *deviceKey = @((uintptr_t)device);
+  NSNumber *notification = _interestNotifications[deviceKey];
+  if (notification) {
+    IOObjectRelease((io_object_t)notification.unsignedIntValue);
+    [_interestNotifications removeObjectForKey:deviceKey];
+  }
+  NSNumber *registryID = _deviceRegistryIDs[deviceKey];
+  if (registryID) {
+    [_devicesByRegistryID removeObjectForKey:registryID];
+    [_deviceRegistryIDs removeObjectForKey:deviceKey];
+  }
+}
+
+- (void)handleFIDOSeize:(BOOL)seized registryID:(uint64_t)registryID {
+  NSNumber *deviceKey = _devicesByRegistryID[@(registryID)];
+  if (!deviceKey) {
+    return;
+  }
+  NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+  TouchEvent event =
+      [self.detector updateDevice:(uintptr_t)deviceKey.unsignedLongLongValue
+                           seized:seized
+                           atTime:now];
+  [self deliverEvent:event];
+}
+
 - (void)startFIDO {
+  _interestNotifications = [NSMutableDictionary dictionary];
+  _deviceRegistryIDs = [NSMutableDictionary dictionary];
+  _devicesByRegistryID = [NSMutableDictionary dictionary];
+  _interestPort = IONotificationPortCreate(MACH_PORT_NULL);
+  if (_interestPort) {
+    CFRunLoopAddSource(CFRunLoopGetMain(),
+                       IONotificationPortGetRunLoopSource(_interestPort),
+                       kCFRunLoopDefaultMode);
+  } else {
+    fprintf(stderr, "yknotch: could not create IOKit notification port\n");
+  }
+
   _hidManager = IOHIDManagerCreate(kCFAllocatorDefault, kIOHIDOptionsTypeNone);
   if (!_hidManager) {
     fprintf(stderr, "yknotch: could not create FIDO HID manager\n");
     return;
   }
-  IOHIDManagerSetDeviceMatching(_hidManager,
-                               (__bridge CFDictionaryRef)YubiKeyFIDOProperties());
+  IOHIDManagerSetDeviceMatching(
+      _hidManager, (__bridge CFDictionaryRef)YubiKeyFIDOProperties());
+  IOHIDManagerRegisterDeviceMatchingCallback(_hidManager, FIDOMatched,
+                                             (__bridge void *)self);
   IOHIDManagerRegisterInputReportCallback(_hidManager, FIDOReport,
-                                         (__bridge void *)self);
+                                          (__bridge void *)self);
   IOHIDManagerRegisterDeviceRemovalCallback(_hidManager, FIDORemoved,
-                                           (__bridge void *)self);
+                                            (__bridge void *)self);
   IOHIDManagerScheduleWithRunLoop(_hidManager, CFRunLoopGetMain(),
-                                 kCFRunLoopDefaultMode);
+                                  kCFRunLoopDefaultMode);
   IOReturn result = IOHIDManagerOpen(_hidManager, kIOHIDOptionsTypeNone);
   if (result != kIOReturnSuccess) {
-    fprintf(stderr, "yknotch: could not open all FIDO devices (0x%x)\n", result);
+    fprintf(stderr, "yknotch: could not open all FIDO devices (0x%x)\n",
+            result);
   }
 }
 
 - (BOOL)startWithError:(NSError **)error {
-  self.detector = [[TouchDetector alloc]
-      initWithFIDOCheck:^BOOL(uint64_t deviceID) {
-        return MatchesYubiKeyFIDO(IORegistryEntryIDMatching(deviceID));
-      }];
+  self.detector = [[TouchDetector alloc] init];
   NSPipe *pipe = [NSPipe pipe];
   self.logTask = CreateLogStreamTask(pipe);
 
@@ -171,9 +288,11 @@ static void FIDORemoved(void *context, IOReturn result, void *sender,
 
   dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
                  ^{
-                   FILE *fp = fdopen(fd, "r");
+                   FILE *fp = (fd >= 0) ? fdopen(fd, "r") : NULL;
                    if (!fp) {
-                     close(fd);
+                     if (fd >= 0) {
+                       close(fd);
+                     }
                      dispatch_async(dispatch_get_main_queue(), ^{
                        if (!self.stopped && self.onExit) {
                          self.onExit();
@@ -223,15 +342,30 @@ static void FIDORemoved(void *context, IOReturn result, void *sender,
 - (void)stop {
   self.stopped = YES;
   [self.timer invalidate];
+  self.timer = nil;
+  for (NSNumber *notification in _interestNotifications.allValues) {
+    IOObjectRelease((io_object_t)notification.unsignedIntValue);
+  }
+  [_interestNotifications removeAllObjects];
+  [_deviceRegistryIDs removeAllObjects];
+  [_devicesByRegistryID removeAllObjects];
+  if (_interestPort) {
+    IONotificationPortDestroy(_interestPort);
+    _interestPort = NULL;
+  }
   if (_hidManager) {
     IOHIDManagerUnscheduleFromRunLoop(_hidManager, CFRunLoopGetMain(),
-                                     kCFRunLoopDefaultMode);
+                                      kCFRunLoopDefaultMode);
     IOHIDManagerClose(_hidManager, kIOHIDOptionsTypeNone);
     CFRelease(_hidManager);
     _hidManager = NULL;
   }
-  if (self.logTask.isRunning) {
-    [self.logTask terminate];
+  if (self.logTask) {
+    if (self.logTask.isRunning) {
+      [self.logTask terminate];
+    }
+    [self.logTask waitUntilExit];
+    self.logTask = nil;
   }
 }
 

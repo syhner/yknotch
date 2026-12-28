@@ -1,7 +1,5 @@
 #import "detector.h"
 
-#import <IOKit/hid/IOHIDKeys.h>
-
 enum {
   CTAPHIDKeepalive = 0xbb,
   CTAPHIDCBOR = 0x90,
@@ -10,68 +8,25 @@ enum {
 
 static const NSTimeInterval kHeartbeatSilence = 2.2;
 static const NSTimeInterval kFIDOProbeDelay = 1.0;
-// A lost stop/close log entry must not leave the HUD visible indefinitely.
+// A lost close notification must not leave the HUD visible indefinitely.
 static const NSTimeInterval kFIDOStaleAfter = 120.0;
 
 @implementation TouchDetector {
-  BOOL (^_isFIDODevice)(uint64_t);
-  NSMutableSet<NSNumber *> *_clients;
-  NSMutableDictionary<NSNumber *, NSNumber *> *_queueStarts;
+  NSMutableDictionary<NSNumber *, NSNumber *> *_seizedDevices;
   // Keyed by (device, CTAPHID channel). Never retain the input report.
   NSMutableDictionary<NSArray<NSNumber *> *, NSNumber *> *_reportDeadlines;
   NSTimeInterval _cardDeadline;
   BOOL _waiting;
 }
 
-- (instancetype)initWithFIDOCheck:(BOOL (^)(uint64_t))check {
+- (instancetype)init {
   self = [super init];
   if (self) {
-    _isFIDODevice = [check copy];
-    _clients = [NSMutableSet set];
-    _queueStarts = [NSMutableDictionary dictionary];
+    _seizedDevices = [NSMutableDictionary dictionary];
     _reportDeadlines = [NSMutableDictionary dictionary];
     _nextDeadline = DBL_MAX;
   }
   return self;
-}
-
-- (void)handleHIDMessage:(NSString *)message atTime:(NSTimeInterval)now {
-  NSScanner *scanner = [NSScanner scannerWithString:message];
-  unsigned long long device, client;
-  if ([scanner scanString:@"AppleUserUSBHostHIDDevice:" intoString:NULL] &&
-      [scanner scanHexLongLong:&device] && device != 0) {
-    BOOL open = [scanner scanString:@"open by" intoString:NULL];
-    if (!open && ![scanner scanString:@"close by" intoString:NULL]) {
-      return;
-    }
-    if (![scanner scanString:@"IOHIDLibUserClient:" intoString:NULL] ||
-        ![scanner scanHexLongLong:&client]) {
-      return;
-    }
-    // Only exclusive opens prevent us from receiving reports. Shared queues
-    // include our own listener and can outlive the browser's touch request.
-    unsigned int options;
-    if (open && [scanner scanString:@"(" intoString:NULL] &&
-        [scanner scanHexInt:&options] &&
-        [scanner scanString:@")" intoString:NULL] &&
-        (options & kIOHIDOptionsTypeSeizeDevice) && _isFIDODevice(device)) {
-      [_clients addObject:@(client)];
-    } else {
-      [_clients removeObject:@(client)];
-      [_queueStarts removeObjectForKey:@(client)];
-    }
-  } else if ([scanner scanString:@"IOHIDLibUserClient:" intoString:NULL] &&
-             [scanner scanHexLongLong:&client] &&
-             [_clients containsObject:@(client)]) {
-    if ([scanner scanString:@"startQueue" intoString:NULL] && scanner.isAtEnd) {
-      if (!_queueStarts[@(client)]) {
-        _queueStarts[@(client)] = @(now);
-      }
-    } else if ([scanner scanString:@"stopQueue" intoString:NULL] &&
-               scanner.isAtEnd) {
-      [_queueStarts removeObjectForKey:@(client)];
-    }
-  }
 }
 
 - (TouchEvent)refreshAtTime:(NSTimeInterval)now ending:(TouchEvent)end {
@@ -87,12 +42,12 @@ static const NSTimeInterval kFIDOStaleAfter = 120.0;
     }
   }
 
-  // Each client must outlast the probe delay independently. A sequence of
-  // short device scans should never add up to a prompt.
-  for (NSNumber *client in _queueStarts.allKeys) {
-    NSTimeInterval start = _queueStarts[client].doubleValue;
+  // Each seized device must outlast the probe delay independently. A sequence
+  // of short device scans should never add up to a prompt.
+  for (NSNumber *device in _seizedDevices.allKeys) {
+    NSTimeInterval start = _seizedDevices[device].doubleValue;
     if (now >= start + kFIDOStaleAfter) {
-      [_queueStarts removeObjectForKey:client];
+      [_seizedDevices removeObjectForKey:device];
     } else if (now < start + kFIDOProbeDelay) {
       _nextDeadline = MIN(_nextDeadline, start + kFIDOProbeDelay);
     } else {
@@ -121,10 +76,21 @@ static const NSTimeInterval kFIDOStaleAfter = 120.0;
              [message hasPrefix:@"Reached 'Receive message' timeout"]) {
     end = TouchEventTimeout;
     _cardDeadline = 0;
-  } else if (message) {
-    [self handleHIDMessage:message atTime:now];
   }
   return [self refreshAtTime:now ending:end];
+}
+
+- (TouchEvent)updateDevice:(uintptr_t)device
+                    seized:(BOOL)seized
+                    atTime:(NSTimeInterval)now {
+  if (seized) {
+    if (!_seizedDevices[@(device)]) {
+      _seizedDevices[@(device)] = @(now);
+    }
+  } else {
+    [_seizedDevices removeObjectForKey:@(device)];
+  }
+  return [self refreshAtTime:now ending:TouchEventDismiss];
 }
 
 - (TouchEvent)updateWithReport:(const uint8_t *)report
@@ -182,6 +148,7 @@ static const NSTimeInterval kFIDOStaleAfter = 120.0;
       [_reportDeadlines removeObjectForKey:key];
     }
   }
+  [_seizedDevices removeObjectForKey:@(device)];
   return [self refreshAtTime:now ending:TouchEventDismiss];
 }
 

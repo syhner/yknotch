@@ -11,16 +11,16 @@ typedef NS_ENUM(NSInteger, TouchEvent) {
 
 @interface TouchDetector : NSObject
 
-- (instancetype)init NS_UNAVAILABLE;
-- (instancetype)initWithFIDOCheck:(BOOL (^)(uint64_t deviceID))check;
-
-// Use the same monotonic clock for messages and timers. Pass nil when the
-// deadline arrives without a message. DBL_MAX means no timer is needed.
+// Use the same monotonic clock for messages, reports, and timers. Pass nil when
+// the deadline arrives without a message. DBL_MAX means no timer is needed.
 - (TouchEvent)updateWithMessage:(NSString *)message atTime:(NSTimeInterval)now;
 - (TouchEvent)updateWithReport:(const uint8_t *)report
                         length:(NSUInteger)length
                         device:(uintptr_t)device
                         atTime:(NSTimeInterval)now;
+- (TouchEvent)updateDevice:(uintptr_t)device
+                    seized:(BOOL)seized
+                    atTime:(NSTimeInterval)now;
 - (TouchEvent)removeDevice:(uintptr_t)device atTime:(NSTimeInterval)now;
 @property(readonly, nonatomic) NSTimeInterval nextDeadline;
 
